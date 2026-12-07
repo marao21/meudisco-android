@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,7 +54,7 @@ class MainActivity : ComponentActivity() {
     Recebidos.pegarDe(intent)
 
     setContent {
-      MaterialTheme(colorScheme = darkColorScheme()) {
+      TemaMeuDisco {
         val pedirAviso = rememberLauncherForActivityResult(
           ActivityResultContracts.RequestPermission()
         ) { }
@@ -212,18 +213,18 @@ private fun Passo(n: Int, texto: String) {
 
 // ---------- login ----------
 
-private enum class Aba { QR, TELEFONE }
+private enum class Porta2Aba { QR, TELEFONE }
 
 @Composable
 private fun Entrada(porta: Porta) {
-  var aba by remember { mutableStateOf(Aba.TELEFONE) }
+  var aba by remember { mutableStateOf(Porta2Aba.TELEFONE) }
   var telefone by remember { mutableStateOf("+55") }
   var codigo by remember { mutableStateOf("") }
   var senha by remember { mutableStateOf("") }
 
   // Entrar na aba do QR ja pede o link ao Telegram.
   LaunchedEffect(aba) {
-    if (aba == Aba.QR && porta !is Porta.PedeQr) Td.entrarComQr()
+    if (aba == Porta2Aba.QR && porta !is Porta.PedeQr) Td.entrarComQr()
   }
 
   Column(
@@ -287,20 +288,20 @@ private fun Entrada(porta: Porta) {
       else -> {
         TabRow(selectedTabIndex = aba.ordinal) {
           Tab(
-            selected = aba == Aba.QR,
-            onClick = { aba = Aba.QR },
+            selected = aba == Porta2Aba.QR,
+            onClick = { aba = Porta2Aba.QR },
             text = { Text("QR Code") },
           )
           Tab(
-            selected = aba == Aba.TELEFONE,
-            onClick = { aba = Aba.TELEFONE },
+            selected = aba == Porta2Aba.TELEFONE,
+            onClick = { aba = Porta2Aba.TELEFONE },
             text = { Text("Telefone") },
           )
         }
         Spacer(Modifier.height(24.dp))
         when (aba) {
-          Aba.TELEFONE -> PorTelefone(telefone) { telefone = it }
-          Aba.QR -> PorQr(porta)
+          Porta2Aba.TELEFONE -> PorTelefone(telefone) { telefone = it }
+          Porta2Aba.QR -> PorQr(porta)
         }
       }
     }
@@ -383,8 +384,11 @@ private fun Lista() {
   val ctx = LocalContextCompat()
   val disco = App.disco
 
+  var aba by remember { mutableStateOf(Aba.INICIO) }
+  var busca by remember { mutableStateOf("") }
   var caminho by remember { mutableStateOf("") }
   var arquivos by remember { mutableStateOf(emptyList<Guardado>()) }
+  var todos by remember { mutableStateOf(emptyList<Guardado>()) }
   var pastas by remember { mutableStateOf(emptyList<Pasta>()) }
   var sincronizando by remember { mutableStateOf(false) }
   var vendo by remember { mutableStateOf<Guardado?>(null) }
@@ -406,6 +410,7 @@ private fun Lista() {
   fun recarregar() {
     arquivos = disco.indice.arquivosDe(caminho)
     pastas = disco.indice.pastasDe(caminho)
+    todos = disco.indice.lista()
   }
 
   LaunchedEffect(caminho) { recarregar() }
@@ -653,6 +658,8 @@ private fun Lista() {
     return
   }
 
+  BackHandler(enabled = aba != Aba.INICIO && caminho.isEmpty()) { aba = Aba.INICIO }
+
   BackHandler(enabled = caminho.isNotEmpty()) {
     caminho = if ('/' in caminho) caminho.substringBeforeLast('/') else ""
   }
@@ -720,43 +727,81 @@ private fun Lista() {
     topBar = {
       TopAppBar(
         title = {
-          Text(if (caminho.isEmpty()) "Meu Disco" else caminho.substringAfterLast('/'), maxLines = 1)
+          Text(
+            when {
+              aba == Aba.ARQUIVOS && caminho.isNotEmpty() -> caminho.substringAfterLast('/')
+              aba == Aba.ARQUIVOS -> "Meus arquivos"
+              aba == Aba.FOTOS -> "Fotos e videos"
+              aba == Aba.COMPARTILHADOS -> "Com link"
+              aba == Aba.PERFIL -> "Perfil"
+              else -> "Meu Disco"
+            },
+            maxLines = 1,
+          )
         },
         navigationIcon = {
-          if (caminho.isNotEmpty()) {
+          if (aba == Aba.ARQUIVOS && caminho.isNotEmpty()) {
             IconButton(onClick = {
               caminho = if ('/' in caminho) caminho.substringBeforeLast('/') else ""
             }) { Icon(Icons.Filled.ArrowBack, "Voltar") }
           }
         },
         actions = {
-          IconButton(onClick = { criandoPasta = true }) {
-            Icon(Icons.Filled.CreateNewFolder, "Nova pasta")
-          }
-          IconButton(onClick = {
-            escopo.launch {
-              sincronizando = true
-              try {
-                withContext(Dispatchers.IO) { disco.sincronizar() }
-              } catch (e: Throwable) {
-                avisos.showSnackbar(e.message ?: "falhou")
-              }
-              sincronizando = false
-              recarregar()
+          if (aba == Aba.ARQUIVOS) {
+            IconButton(onClick = { criandoPasta = true }) {
+              Icon(Icons.Filled.CreateNewFolder, "Nova pasta")
             }
-          }) { Icon(Icons.Filled.Refresh, "Reler o disco") }
-          IconButton(onClick = { confirmandoSaida = true }) {
-            Icon(Icons.Filled.Logout, "Sair")
+          }
+          if (sincronizando) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(12.dp))
           }
         },
       )
     },
-    floatingActionButton = {
-      ExtendedFloatingActionButton(
-        onClick = { escolher.launch(arrayOf("*/*")) },
-        icon = { Icon(Icons.Filled.Add, null) },
-        text = { Text("Guardar aqui") },
-      )
+    bottomBar = {
+      NavigationBar {
+        NavigationBarItem(
+          selected = aba == Aba.INICIO,
+          onClick = { aba = Aba.INICIO },
+          icon = { Icon(Icons.Filled.Home, null) },
+          label = { Text("Inicio") },
+        )
+        NavigationBarItem(
+          selected = aba == Aba.ARQUIVOS,
+          onClick = { aba = Aba.ARQUIVOS },
+          icon = { Icon(Icons.Filled.Folder, null) },
+          label = { Text("Arquivos") },
+        )
+        NavigationBarItem(
+          selected = false,
+          onClick = { escolher.launch(arrayOf("*/*")) },
+          icon = {
+            Box(
+              Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                .background(MaterialTheme.colorScheme.primary),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                Icons.Filled.Add, "Guardar arquivo", Modifier.size(26.dp),
+                tint = androidx.compose.ui.graphics.Color.White,
+              )
+            }
+          },
+        )
+        NavigationBarItem(
+          selected = aba == Aba.COMPARTILHADOS,
+          onClick = { aba = Aba.COMPARTILHADOS },
+          icon = { Icon(Icons.Filled.Share, null) },
+          label = { Text("Links") },
+        )
+        NavigationBarItem(
+          selected = aba == Aba.PERFIL,
+          onClick = { aba = Aba.PERFIL },
+          icon = { Icon(Icons.Filled.Person, null) },
+          label = { Text("Perfil") },
+        )
+      }
     },
   ) { pad ->
     Column(Modifier.padding(pad).fillMaxSize()) {
@@ -790,14 +835,6 @@ private fun Lista() {
         }
       }
 
-      if (caminho.isNotEmpty()) {
-        Text(
-          "Meu Disco / $caminho",
-          Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-          style = MaterialTheme.typography.bodySmall,
-        )
-      }
-
       andando?.let { a ->
         Card(Modifier.padding(12.dp).fillMaxWidth()) {
           Column(Modifier.padding(12.dp)) {
@@ -824,6 +861,84 @@ private fun Lista() {
           style = MaterialTheme.typography.bodySmall,
         )
       }
+
+      when (aba) {
+        Aba.INICIO -> TelaInicio(
+          disco = disco,
+          todos = todos,
+          busca = busca,
+          mudarBusca = { busca = it; if (it.isNotBlank()) aba = Aba.ARQUIVOS },
+          subir = { escolher.launch(arrayOf("*/*")) },
+          irPara = { aba = it },
+          abrir = { vendo = it },
+        )
+
+        Aba.FOTOS -> TelaFotos(disco, todos) { vendo = it }
+
+        Aba.COMPARTILHADOS -> TelaCompartilhados(
+          disco = disco,
+          todos = todos,
+          copiar = { _, url ->
+            area.setText(androidx.compose.ui.text.AnnotatedString(url))
+            escopo.launch { avisos.showSnackbar("link copiado") }
+          },
+          tirar = { alvo ->
+            escopo.launch {
+              try {
+                withContext(Dispatchers.IO) { disco.tirarLink(alvo.id) }
+                recarregar()
+                avisos.showSnackbar("link tirado do ar")
+              } catch (e: Throwable) {
+                avisos.showSnackbar(e.message ?: "nao consegui tirar")
+              }
+            }
+          },
+          abrir = { vendo = it },
+        )
+
+        Aba.PERFIL -> TelaPerfil(
+          todos = todos,
+          sincronizando = sincronizando,
+          reler = {
+            escopo.launch {
+              sincronizando = true
+              try {
+                withContext(Dispatchers.IO) { disco.sincronizar() }
+              } catch (e: Throwable) {
+                avisos.showSnackbar(e.message ?: "falhou")
+              }
+              sincronizando = false
+              recarregar()
+            }
+          },
+          sair = { confirmandoSaida = true },
+        )
+
+        Aba.ARQUIVOS -> Column(Modifier.fillMaxSize()) {
+          val procurando = busca.isNotBlank()
+          val pastas = if (procurando) emptyList() else pastas
+          val arquivos =
+            if (procurando) todos.filter { it.nome.contains(busca, ignoreCase = true) }
+            else arquivos
+
+          if (procurando) {
+            Row(
+              Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(Icons.Filled.Search, null, Modifier.size(18.dp))
+              Spacer(Modifier.width(8.dp))
+              Text("\"$busca\" - ${arquivos.size} achado(s)", Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall)
+              TextButton(onClick = { busca = "" }) { Text("Limpar") }
+            }
+          } else if (caminho.isNotEmpty()) {
+            Text(
+              "Meu Disco / $caminho",
+              Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
 
       if (arquivos.isEmpty() && pastas.isEmpty() && !sincronizando) {
         Column(
@@ -992,6 +1107,8 @@ private fun Lista() {
             modifier = Modifier.clickable(enabled = inteiro) { vendo = a },
           )
           HorizontalDivider()
+        }
+      }
         }
       }
     }

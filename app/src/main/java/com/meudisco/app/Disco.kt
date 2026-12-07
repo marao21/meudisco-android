@@ -1,6 +1,9 @@
 package com.meudisco.app
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
@@ -715,7 +718,85 @@ class Disco(private val ctx: Context) {
       }.isSuccess
       if (deu) return pronta
     }
-    return null
+
+    // O Telegram so faz miniatura do que ele reconhece como video ou foto.
+    // O que foi guardado como documento (tudo que entrou antes da versao
+    // 1.3, e todo arquivo grande) nao tem nenhuma. Entao fazemos a nossa.
+    return capaFeitaAqui(a)
+  }
+
+  /**
+   * Faz a previa no proprio aparelho, quando o Telegram nao tem nenhuma.
+   * De video basta o comeco do arquivo: o quadro inicial mora ali, entao
+   * baixamos so alguns MB em vez do filme inteiro.
+   */
+  private suspend fun capaFeitaAqui(a: Guardado): File? {
+    val destino = File(pastaCapas(), "${a.id}.jpg")
+    val inteiro = jaNoAparelho(a)
+
+    val caminho: String =
+      if (inteiro != null) {
+        inteiro.absolutePath
+      } else {
+        // Imagem precisa vir inteira, entao so vale a pena se for pequena.
+        if (a.tipo == Tipo.IMAGEM && a.tamanho > 12L * 1024 * 1024) return null
+        val fid = runCatching { fileIdDaParte(a.id, 0) }.getOrNull() ?: return null
+        val quanto = if (a.tipo == Tipo.IMAGEM) 0 else 4 * 1024 * 1024
+        val baixado = runCatching {
+          Td.pedir(
+            TdApi.DownloadFile().apply {
+              fileId = fid
+              priority = 1
+              offset = 0
+              limit = quanto.toLong()
+              synchronous = true
+            }
+          )
+        }.getOrNull() ?: return null
+        baixado.local?.path.orEmpty()
+      }
+
+    if (caminho.isEmpty() || !File(caminho).exists()) return null
+
+    val quadro: Bitmap = withContext(Dispatchers.IO) {
+      runCatching {
+        if (a.tipo == Tipo.IMAGEM) {
+          val medida = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+          BitmapFactory.decodeFile(caminho, medida)
+          val maior = maxOf(medida.outWidth, medida.outHeight)
+          val passo = if (maior > 320) maior / 320 else 1
+          BitmapFactory.decodeFile(
+            caminho,
+            BitmapFactory.Options().apply { inSampleSize = passo }
+          )
+        } else {
+          val leitor = MediaMetadataRetriever()
+          try {
+            leitor.setDataSource(caminho)
+            leitor.frameAtTime
+          } finally {
+            runCatching { leitor.release() }
+          }
+        }
+      }.getOrNull()
+    } ?: return null
+
+    val menor = runCatching {
+      val maior = maxOf(quadro.width, quadro.height)
+      if (maior <= 320) quadro
+      else Bitmap.createScaledBitmap(
+        quadro,
+        quadro.width * 320 / maior,
+        quadro.height * 320 / maior,
+        true,
+      )
+    }.getOrDefault(quadro)
+
+    return runCatching {
+      destino.parentFile?.mkdirs()
+      FileOutputStream(destino).use { menor.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+      destino
+    }.getOrNull()
   }
 
   private fun pastaCapas(): File = File(ctx.cacheDir, "capas").apply { mkdirs() }
