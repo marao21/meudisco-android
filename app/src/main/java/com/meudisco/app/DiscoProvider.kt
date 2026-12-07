@@ -15,7 +15,8 @@ import kotlinx.coroutines.runBlocking
  * no Android um app comum nao monta volume, mas pode ser uma fonte de
  * documentos do sistema.
  *
- * Por enquanto so para ler: enviar e apagar se faz dentro do app.
+ * As pastas do app viram pastas de verdade aqui. Por enquanto so para ler e
+ * apagar: enviar se faz dentro do app.
  */
 class DiscoProvider : DocumentsProvider() {
 
@@ -32,25 +33,21 @@ class DiscoProvider : DocumentsProvider() {
       add(Root.COLUMN_TITLE, "Meu Disco")
       add(Root.COLUMN_SUMMARY, "arquivos guardados no Telegram")
       add(Root.COLUMN_ICON, android.R.drawable.ic_menu_save)
-      add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_SEARCH or Root.FLAG_LOCAL_ONLY)
+      add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_SEARCH or Root.FLAG_SUPPORTS_IS_CHILD)
     }
     return c
   }
 
   override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor {
     val c = MatrixCursor(projection ?: COLUNAS_DOC)
-    if (documentId == RAIZ) {
-      c.newRow().apply {
-        add(Document.COLUMN_DOCUMENT_ID, RAIZ)
-        add(Document.COLUMN_DISPLAY_NAME, "Meu Disco")
-        add(Document.COLUMN_MIME_TYPE, Document.MIME_TYPE_DIR)
-        add(Document.COLUMN_FLAGS, 0)
-        add(Document.COLUMN_SIZE, null)
+    when {
+      documentId == RAIZ -> linhaPasta(c, RAIZ, "Meu Disco")
+      documentId.startsWith(PASTA) -> {
+        val caminho = documentId.removePrefix(PASTA)
+        linhaPasta(c, documentId, caminho.substringAfterLast('/'))
       }
-      return c
+      else -> disco.indice.pegar(documentId)?.let { linha(c, it) }
     }
-    val a = disco.indice.pegar(documentId) ?: return c
-    linha(c, a)
     return c
   }
 
@@ -60,11 +57,23 @@ class DiscoProvider : DocumentsProvider() {
     sortOrder: String?,
   ): Cursor {
     val c = MatrixCursor(projection ?: COLUNAS_DOC)
-    if (parentDocumentId != RAIZ) return c
-    for (a in disco.indice.lista()) {
+    val caminho = caminhoDe(parentDocumentId) ?: return c
+    for (p in disco.indice.pastasDe(caminho)) {
+      linhaPasta(c, PASTA + p.caminho, p.nome)
+    }
+    for (a in disco.indice.arquivosDe(caminho)) {
       if (disco.indice.completo(a)) linha(c, a)
     }
     return c
+  }
+
+  override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
+    val pai = caminhoDe(parentDocumentId) ?: return false
+    val filho = when {
+      documentId.startsWith(PASTA) -> documentId.removePrefix(PASTA)
+      else -> disco.indice.pegar(documentId)?.caminho ?: return false
+    }
+    return filho == pai || filho.startsWith(if (pai.isEmpty()) "" else "$pai/")
   }
 
   override fun querySearchDocuments(
@@ -92,7 +101,27 @@ class DiscoProvider : DocumentsProvider() {
   }
 
   override fun deleteDocument(documentId: String) {
-    runBlocking { disco.apagar(documentId) }
+    runBlocking {
+      if (documentId.startsWith(PASTA)) disco.apagarPasta(documentId.removePrefix(PASTA))
+      else disco.apagar(documentId)
+    }
+  }
+
+  /** "" para a raiz, o caminho da pasta, ou null se o id nao e de pasta. */
+  private fun caminhoDe(documentId: String): String? = when {
+    documentId == RAIZ -> ""
+    documentId.startsWith(PASTA) -> documentId.removePrefix(PASTA)
+    else -> null
+  }
+
+  private fun linhaPasta(c: MatrixCursor, id: String, nome: String) {
+    c.newRow().apply {
+      add(Document.COLUMN_DOCUMENT_ID, id)
+      add(Document.COLUMN_DISPLAY_NAME, nome)
+      add(Document.COLUMN_MIME_TYPE, Document.MIME_TYPE_DIR)
+      add(Document.COLUMN_SIZE, null)
+      add(Document.COLUMN_FLAGS, if (id == RAIZ) 0 else Document.FLAG_SUPPORTS_DELETE)
+    }
   }
 
   private fun linha(c: MatrixCursor, a: Guardado) {
@@ -108,6 +137,7 @@ class DiscoProvider : DocumentsProvider() {
 
   companion object {
     const val RAIZ = "disco"
+    private const val PASTA = "pasta:"
 
     private val COLUNAS_RAIZ = arrayOf(
       Root.COLUMN_ROOT_ID, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_TITLE,

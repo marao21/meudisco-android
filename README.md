@@ -25,16 +25,23 @@ aqui o disco entra como **fonte de documentos do sistema** (`DocumentsProvider`)
   tudo reaparecer depois de reinstalar o app ou trocar de aparelho — a ficha de
   cada arquivo viaja na legenda da mensagem, nao so no banco local.
 - O disco aparece no gerenciador de arquivos e em qualquer tela de "escolher
-  arquivo" do Android.
+  arquivo" do Android, com as pastas e tudo.
+- **Pastas**: criar, entrar, guardar arquivo dentro, apagar com o que tem
+  dentro. O caminho viaja na legenda da mensagem, entao as pastas voltam junto
+  com os arquivos em outro aparelho.
+- **Visor dentro do app**: video e audio tocam com controle de player, imagem
+  abre na tela. Video e audio de uma parte so tocam **em fluxo** — o player
+  pede os pedacos ao Telegram conforme precisa, sem baixar tudo antes.
 
 ## O que ainda nao faz
 
-- **Streaming**: abrir um arquivo baixa ele inteiro para o cache primeiro. Para
-  video grande isso incomoda; o certo e `openProxyFileDescriptor` servindo
-  leitura por faixa (o TDLib ja baixa por `offset`/`limit`).
-- Escrever pelo gerenciador de arquivos: por ali so da para ler e apagar. Enviar
-  e dentro do app.
-- Pastas: a lista e plana.
+- Fluxo so vale para arquivo de uma parte. Video acima de 512 MB, que foi
+  fatiado, ainda baixa inteiro antes de tocar.
+- Abrir pelo gerenciador de arquivos baixa o arquivo inteiro antes; o fluxo
+  por ali pediria `openProxyFileDescriptor`.
+- Escrever pelo gerenciador de arquivos: por ali so da para ler e apagar.
+  Enviar e dentro do app.
+- Mover arquivo de pasta pela tela (o indice ja sabe fazer).
 - Progresso de download e por parte, nao byte a byte.
 
 ## O apiId do Telegram
@@ -86,7 +93,9 @@ desconhecidos").
 | `Disco.kt` | O disco: subir (com fatiamento), baixar (com remontagem), varrer o chat, apagar. A ficha JSON na legenda e o formato do disco |
 | `Indice.kt` | Catalogo local em SQLite. Atalho, nao a verdade: a verdade esta nas legendas |
 | `Fila.kt` + `ServicoTransferencia.kt` | A fila de transferencias e o servico de primeiro plano que a executa |
-| `DiscoProvider.kt` | O `DocumentsProvider`: e isto que faz o disco aparecer no gerenciador de arquivos |
+| `Fluxo.kt` | `DataSource` do player que le o arquivo pelo TDLib por faixa, sem baixar tudo |
+| `Visor.kt` | A tela que toca video e audio e mostra imagem |
+| `DiscoProvider.kt` | O `DocumentsProvider`: e isto que faz o disco, com pastas, aparecer no gerenciador de arquivos |
 | `MainActivity.kt` | As telas, em Compose: login e lista |
 
 ## Avisos honestos

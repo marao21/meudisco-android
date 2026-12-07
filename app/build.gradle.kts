@@ -21,8 +21,8 @@ android {
     applicationId = "com.meudisco.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "0.2"
+    versionCode = 3
+    versionName = "0.3"
 
     buildConfigField("int", "TG_API_ID", apiId)
     buildConfigField("String", "TG_API_HASH", "\"$apiHash\"")
@@ -61,6 +61,10 @@ android {
 dependencies {
   implementation(libs.tdlib)
   implementation(libs.zxing.core)
+  implementation(libs.androidx.media3.exoplayer)
+  implementation(libs.androidx.media3.ui)
+  implementation(libs.androidx.media3.datasource)
+  implementation(libs.coil.compose)
 
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.activity.compose)

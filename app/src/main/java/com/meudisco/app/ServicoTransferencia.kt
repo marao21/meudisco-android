@@ -45,7 +45,7 @@ class ServicoTransferencia : Service() {
         when (t.tipo) {
           Fila.Tipo.SUBIR -> {
             val uri = t.uri ?: continue
-            disco.enviar(uri) { p ->
+            disco.enviar(uri, t.caminho) { p ->
               Fila.andando.value = Fila.Andando(t, p.feito, p.total, p.parte, p.partes)
               mostrar("Enviando ${t.nome}", p)
             }

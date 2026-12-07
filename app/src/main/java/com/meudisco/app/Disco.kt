@@ -49,6 +49,7 @@ class Disco(private val ctx: Context) {
       put("m", a.mime)
       put("p", parte)
       put("de", a.partes)
+      put("c", a.caminho)
     }
     return "$MARCA\n$j"
   }
@@ -65,6 +66,7 @@ class Disco(private val ctx: Context) {
         mime = j.optString("m", "application/octet-stream"),
         partes = j.getInt("de"),
         criado = 0,
+        caminho = j.optString("c", ""),
       )
       a to j.getInt("p")
     } catch (_: Throwable) {
@@ -80,7 +82,7 @@ class Disco(private val ctx: Context) {
    * Sobe um arquivo escolhido pelo seletor do Android. Devolve o id no indice.
    * O [andamento] e chamado conforme os bytes sobem.
    */
-  suspend fun enviar(uri: Uri, andamento: (Passo) -> Unit = {}): String {
+  suspend fun enviar(uri: Uri, caminho: String = "", andamento: (Passo) -> Unit = {}): String {
     val chat = Td.discoChatId()
     val nome = nomeDe(uri)
     val tamanho = tamanhoDe(uri)
@@ -94,6 +96,7 @@ class Disco(private val ctx: Context) {
       mime = mime,
       partes = partes,
       criado = System.currentTimeMillis(),
+      caminho = caminho,
     )
     indice.guardar(a)
 
@@ -267,6 +270,7 @@ class Disco(private val ctx: Context) {
         val antes = fichas[a.id]
         if (antes == null) {
           val comData = a.copy(criado = m.date * 1000L)
+          if (comData.caminho.isNotEmpty()) indice.criarPasta(comData.caminho)
           fichas[a.id] = comData
           indice.guardar(comData)
         }
@@ -291,6 +295,31 @@ class Disco(private val ctx: Context) {
     }
     File(cacheLeitura(), "${a.id}-${a.nome}").delete()
     indice.apagar(id)
+  }
+
+  /** Apaga a pasta e tudo que esta dentro dela, inclusive no Telegram. */
+  suspend fun apagarPasta(caminho: String) {
+    for (a in indice.arquivosAbaixo(caminho)) apagar(a.id)
+    indice.apagarPasta(caminho)
+  }
+
+  /**
+   * O id que o TDLib da para a parte [parte] do arquivo. E por ele que o
+   * player pede pedaco por pedaco, sem baixar o arquivo inteiro antes.
+   */
+  suspend fun fileIdDaParte(id: String, parte: Int = 0): Int {
+    val p = indice.partes(id).firstOrNull { it.indice == parte }
+      ?: throw IllegalStateException("parte $parte nao esta no indice")
+    val chat = Td.discoChatId()
+    val msg = Td.pedir(TdApi.GetMessage().apply { chatId = chat; messageId = p.msgId })
+    return (msg.content as? TdApi.MessageDocument)?.document?.document?.id
+      ?: throw IllegalStateException("a parte $parte nao e mais um arquivo")
+  }
+
+  /** O arquivo ja esta inteiro no cache? */
+  fun jaNoAparelho(a: Guardado): File? {
+    val f = File(cacheLeitura(), "${a.id}-${a.nome}")
+    return if (f.exists() && a.tamanho > 0 && f.length() == a.tamanho) f else null
   }
 
   // ---- utilidades ----

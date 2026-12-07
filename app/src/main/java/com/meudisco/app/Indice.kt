@@ -13,7 +13,27 @@ data class Guardado(
   val mime: String,
   val partes: Int,
   val criado: Long,
-)
+  /** Pasta onde ele mora: "" e a raiz, "fotos/2024" e uma pasta dentro de outra. */
+  val caminho: String = "",
+) {
+  val tipo: Tipo get() = Tipo.de(mime, nome)
+}
+
+enum class Tipo { VIDEO, IMAGEM, AUDIO, OUTRO;
+
+  companion object {
+    fun de(mime: String, nome: String): Tipo {
+      val m = mime.lowercase()
+      val fim = nome.substringAfterLast('.', "").lowercase()
+      return when {
+        m.startsWith("video/") || fim in setOf("mp4", "mkv", "avi", "mov", "webm", "m4v", "3gp") -> VIDEO
+        m.startsWith("image/") || fim in setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic") -> IMAGEM
+        m.startsWith("audio/") || fim in setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac") -> AUDIO
+        else -> OUTRO
+      }
+    }
+  }
+}
 
 /** Uma parte: um arquivo grande vira varias mensagens no Telegram. */
 data class Parte(
@@ -23,11 +43,18 @@ data class Parte(
   val tamanho: Long,
 )
 
+/** Uma pasta. So existe para organizar; o Telegram nao sabe o que e pasta. */
+data class Pasta(val caminho: String, val criado: Long) {
+  val nome: String get() = caminho.substringAfterLast('/')
+  val pai: String get() = if ('/' in caminho) caminho.substringBeforeLast('/') else ""
+}
+
 /**
  * O catalogo local. A verdade mora no Telegram (cada parte leva a ficha na
- * legenda); isto aqui e so o atalho para nao varrer o chat toda vez.
+ * legenda, com o caminho da pasta dentro); isto aqui e so o atalho para nao
+ * varrer o chat toda vez.
  */
-class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 1) {
+class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 2) {
 
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
@@ -38,7 +65,8 @@ class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 1) {
         tamanho INTEGER NOT NULL,
         mime TEXT NOT NULL,
         partes INTEGER NOT NULL,
-        criado INTEGER NOT NULL
+        criado INTEGER NOT NULL,
+        caminho TEXT NOT NULL DEFAULT ''
       )
       """.trimIndent()
     )
@@ -53,11 +81,25 @@ class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 1) {
       )
       """.trimIndent()
     )
+    db.execSQL(
+      """
+      CREATE TABLE pasta(
+        caminho TEXT PRIMARY KEY,
+        criado INTEGER NOT NULL
+      )
+      """.trimIndent()
+    )
   }
 
   override fun onUpgrade(db: SQLiteDatabase, antes: Int, agora: Int) {
-    // Versao 1: nada a migrar ainda.
+    // O catalogo e so atalho: refazer do zero e "Reler o disco" reconstroi.
+    db.execSQL("DROP TABLE IF EXISTS arquivo")
+    db.execSQL("DROP TABLE IF EXISTS parte")
+    db.execSQL("DROP TABLE IF EXISTS pasta")
+    onCreate(db)
   }
+
+  // ---- arquivos ----
 
   fun guardar(a: Guardado) {
     writableDatabase.insertWithOnConflict(
@@ -65,9 +107,11 @@ class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 1) {
       ContentValues().apply {
         put("id", a.id); put("nome", a.nome); put("tamanho", a.tamanho)
         put("mime", a.mime); put("partes", a.partes); put("criado", a.criado)
+        put("caminho", a.caminho)
       },
       SQLiteDatabase.CONFLICT_REPLACE,
     )
+    if (a.caminho.isNotEmpty()) criarPasta(a.caminho)
   }
 
   fun guardarParte(p: Parte) {
@@ -81,26 +125,36 @@ class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 1) {
     )
   }
 
+  private val colunas =
+    "SELECT id,nome,tamanho,mime,partes,criado,caminho FROM arquivo"
+
+  private fun ler(c: android.database.Cursor): Guardado = Guardado(
+    c.getString(0), c.getString(1), c.getLong(2), c.getString(3),
+    c.getInt(4), c.getLong(5), c.getString(6),
+  )
+
+  /** Os arquivos de uma pasta so, sem entrar nas de dentro. */
+  fun arquivosDe(caminho: String): List<Guardado> {
+    val fora = mutableListOf<Guardado>()
+    readableDatabase.rawQuery("$colunas WHERE caminho=? ORDER BY criado DESC", arrayOf(caminho))
+      .use { c -> while (c.moveToNext()) fora += ler(c) }
+    return fora
+  }
+
   fun lista(): List<Guardado> {
     val fora = mutableListOf<Guardado>()
-    readableDatabase.rawQuery(
-      "SELECT id,nome,tamanho,mime,partes,criado FROM arquivo ORDER BY criado DESC", null
-    ).use { c ->
-      while (c.moveToNext()) {
-        fora += Guardado(c.getString(0), c.getString(1), c.getLong(2), c.getString(3), c.getInt(4), c.getLong(5))
-      }
-    }
+    readableDatabase.rawQuery("$colunas ORDER BY criado DESC", null)
+      .use { c -> while (c.moveToNext()) fora += ler(c) }
     return fora
   }
 
   fun pegar(id: String): Guardado? =
-    readableDatabase.rawQuery(
-      "SELECT id,nome,tamanho,mime,partes,criado FROM arquivo WHERE id=?", arrayOf(id)
-    ).use { c ->
-      if (c.moveToNext())
-        Guardado(c.getString(0), c.getString(1), c.getLong(2), c.getString(3), c.getInt(4), c.getLong(5))
-      else null
+    readableDatabase.rawQuery("$colunas WHERE id=?", arrayOf(id)).use { c ->
+      if (c.moveToNext()) ler(c) else null
     }
+
+  /** Esta completo quando todas as partes prometidas chegaram. */
+  fun completo(a: Guardado): Boolean = partes(a.id).size == a.partes
 
   fun partes(arquivo: String): List<Parte> {
     val fora = mutableListOf<Parte>()
@@ -112,9 +166,6 @@ class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 1) {
     return fora
   }
 
-  /** Esta completo quando todas as partes prometidas chegaram. */
-  fun completo(a: Guardado): Boolean = partes(a.id).size == a.partes
-
   fun apagar(arquivo: String) {
     writableDatabase.run {
       delete("parte", "arquivo=?", arrayOf(arquivo))
@@ -122,10 +173,64 @@ class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 1) {
     }
   }
 
+  // ---- pastas ----
+
+  /** Grava a pasta e todas as de cima dela. */
+  fun criarPasta(caminho: String) {
+    if (caminho.isEmpty()) return
+    val agora = System.currentTimeMillis()
+    val partes = caminho.split('/')
+    var acumulado = ""
+    for (p in partes) {
+      acumulado = if (acumulado.isEmpty()) p else "$acumulado/$p"
+      writableDatabase.insertWithOnConflict(
+        "pasta", null,
+        ContentValues().apply { put("caminho", acumulado); put("criado", agora) },
+        SQLiteDatabase.CONFLICT_IGNORE,
+      )
+    }
+  }
+
+  /** As pastas que ficam dentro de [pai], um nivel so. */
+  fun pastasDe(pai: String): List<Pasta> {
+    val todas = mutableListOf<Pasta>()
+    readableDatabase.rawQuery("SELECT caminho,criado FROM pasta ORDER BY caminho", null).use { c ->
+      while (c.moveToNext()) todas += Pasta(c.getString(0), c.getLong(1))
+    }
+    return todas.filter { it.pai == pai && it.caminho.isNotEmpty() }
+  }
+
+  fun pastaExiste(caminho: String): Boolean =
+    readableDatabase.rawQuery(
+      "SELECT 1 FROM pasta WHERE caminho=?", arrayOf(caminho)
+    ).use { it.moveToNext() }
+
+  /** Tudo que esta dentro da pasta, inclusive nas de dentro dela. */
+  fun arquivosAbaixo(caminho: String): List<Guardado> {
+    val fora = mutableListOf<Guardado>()
+    readableDatabase.rawQuery(
+      "$colunas WHERE caminho=? OR caminho LIKE ?", arrayOf(caminho, "$caminho/%")
+    ).use { c -> while (c.moveToNext()) fora += ler(c) }
+    return fora
+  }
+
+  fun apagarPasta(caminho: String) {
+    writableDatabase.delete("pasta", "caminho=? OR caminho LIKE ?", arrayOf(caminho, "$caminho/%"))
+  }
+
+  /** Muda a pasta de um arquivo. */
+  fun mover(id: String, destino: String) {
+    writableDatabase.update(
+      "arquivo", ContentValues().apply { put("caminho", destino) }, "id=?", arrayOf(id)
+    )
+    if (destino.isNotEmpty()) criarPasta(destino)
+  }
+
   fun limpar() {
     writableDatabase.run {
       delete("parte", null, null)
       delete("arquivo", null, null)
+      delete("pasta", null, null)
     }
   }
 }

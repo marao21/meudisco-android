@@ -9,7 +9,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -369,15 +371,24 @@ private fun Lista() {
   val ctx = LocalContextCompat()
   val disco = App.disco
 
-  var arquivos by remember { mutableStateOf(disco.indice.lista()) }
+  var caminho by remember { mutableStateOf("") }
+  var arquivos by remember { mutableStateOf(emptyList<Guardado>()) }
+  var pastas by remember { mutableStateOf(emptyList<Pasta>()) }
   var sincronizando by remember { mutableStateOf(false) }
+  var vendo by remember { mutableStateOf<Guardado?>(null) }
+  var criandoPasta by remember { mutableStateOf(false) }
+  var apagandoPasta by remember { mutableStateOf<Pasta?>(null) }
+
   val andando by Fila.andando.collectAsStateWithLifecycle()
   val esperando by Fila.esperando.collectAsStateWithLifecycle()
   val avisos = remember { SnackbarHostState() }
 
   fun recarregar() {
-    arquivos = disco.indice.lista()
+    arquivos = disco.indice.arquivosDe(caminho)
+    pastas = disco.indice.pastasDe(caminho)
   }
+
+  LaunchedEffect(caminho) { recarregar() }
 
   LaunchedEffect(Unit) {
     sincronizando = true
@@ -389,36 +400,109 @@ private fun Lista() {
     sincronizando = false
     recarregar()
   }
-
-  LaunchedEffect(Unit) {
-    Fila.mexeu.collect { recarregar() }
-  }
-  LaunchedEffect(Unit) {
-    Fila.recados.collect { avisos.showSnackbar(it) }
-  }
+  LaunchedEffect(Unit) { Fila.mexeu.collect { recarregar() } }
+  LaunchedEffect(Unit) { Fila.recados.collect { avisos.showSnackbar(it) } }
 
   val escolher = rememberLauncherForActivityResult(
     ActivityResultContracts.OpenDocument()
   ) { uri: Uri? ->
     if (uri != null) {
-      // Se a fila demorar, a permissao precisa sobreviver ao app fechar.
       try {
-        ctx.contentResolver.takePersistableUriPermission(
-          uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-        )
+        ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
       } catch (_: SecurityException) {
       }
-      Fila.por(Fila.Tarefa(Fila.Tipo.SUBIR, nomeCurto(uri), uri = uri))
+      Fila.por(Fila.Tarefa(Fila.Tipo.SUBIR, nomeCurto(uri), uri = uri, caminho = caminho))
       ServicoTransferencia.acordar(ctx)
     }
+  }
+
+  // Ver um arquivo toma a tela inteira.
+  vendo?.let { alvo ->
+    BackHandler { vendo = null }
+    Visor(alvo) { vendo = null }
+    return
+  }
+
+  BackHandler(enabled = caminho.isNotEmpty()) {
+    caminho = if ('/' in caminho) caminho.substringBeforeLast('/') else ""
+  }
+
+  if (criandoPasta) {
+    var nome by remember { mutableStateOf("") }
+    AlertDialog(
+      onDismissRequest = { criandoPasta = false },
+      title = { Text("Nova pasta") },
+      text = {
+        OutlinedTextField(
+          value = nome,
+          onValueChange = { nome = it.replace("/", "") },
+          label = { Text("Nome da pasta") },
+          singleLine = true,
+        )
+      },
+      confirmButton = {
+        TextButton(
+          enabled = nome.isNotBlank(),
+          onClick = {
+            val novo = if (caminho.isEmpty()) nome.trim() else "$caminho/${nome.trim()}"
+            disco.indice.criarPasta(novo)
+            criandoPasta = false
+            recarregar()
+          },
+        ) { Text("Criar") }
+      },
+      dismissButton = { TextButton(onClick = { criandoPasta = false }) { Text("Deixa") } },
+    )
+  }
+
+  apagandoPasta?.let { alvo ->
+    val dentro = disco.indice.arquivosAbaixo(alvo.caminho).size
+    AlertDialog(
+      onDismissRequest = { apagandoPasta = null },
+      title = { Text("Apagar ${alvo.nome}?") },
+      text = {
+        Text(
+          if (dentro == 0) "A pasta esta vazia."
+          else "Vai apagar $dentro arquivo(s) de dentro dela, tambem no Telegram. Nao tem volta."
+        )
+      },
+      confirmButton = {
+        TextButton(onClick = {
+          val p = alvo
+          apagandoPasta = null
+          escopo.launch {
+            try {
+              withContext(Dispatchers.IO) { disco.apagarPasta(p.caminho) }
+              recarregar()
+              avisos.showSnackbar("${p.nome} foi apagada")
+            } catch (e: Throwable) {
+              avisos.showSnackbar(e.message ?: "nao apagou")
+            }
+          }
+        }) { Text("Apagar") }
+      },
+      dismissButton = { TextButton(onClick = { apagandoPasta = null }) { Text("Deixa") } },
+    )
   }
 
   Scaffold(
     snackbarHost = { SnackbarHost(avisos) },
     topBar = {
       TopAppBar(
-        title = { Text("Meu Disco") },
+        title = {
+          Text(if (caminho.isEmpty()) "Meu Disco" else caminho.substringAfterLast('/'), maxLines = 1)
+        },
+        navigationIcon = {
+          if (caminho.isNotEmpty()) {
+            IconButton(onClick = {
+              caminho = if ('/' in caminho) caminho.substringBeforeLast('/') else ""
+            }) { Icon(Icons.Filled.ArrowBack, "Voltar") }
+          }
+        },
         actions = {
+          IconButton(onClick = { criandoPasta = true }) {
+            Icon(Icons.Filled.CreateNewFolder, "Nova pasta")
+          }
           IconButton(onClick = {
             escopo.launch {
               sincronizando = true
@@ -439,13 +523,21 @@ private fun Lista() {
       ExtendedFloatingActionButton(
         onClick = { escolher.launch(arrayOf("*/*")) },
         icon = { Icon(Icons.Filled.Add, null) },
-        text = { Text("Guardar arquivo") },
+        text = { Text("Guardar aqui") },
       )
     },
   ) { pad ->
     Column(Modifier.padding(pad).fillMaxSize()) {
 
       if (sincronizando) LinearProgressIndicator(Modifier.fillMaxWidth())
+
+      if (caminho.isNotEmpty()) {
+        Text(
+          "Meu Disco / $caminho",
+          Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+          style = MaterialTheme.typography.bodySmall,
+        )
+      }
 
       andando?.let { a ->
         Card(Modifier.padding(12.dp).fillMaxWidth()) {
@@ -474,7 +566,7 @@ private fun Lista() {
         )
       }
 
-      if (arquivos.isEmpty() && !sincronizando) {
+      if (arquivos.isEmpty() && pastas.isEmpty() && !sincronizando) {
         Column(
           Modifier.fillMaxSize().padding(32.dp),
           verticalArrangement = Arrangement.Center,
@@ -482,11 +574,14 @@ private fun Lista() {
         ) {
           Icon(Icons.Filled.CloudUpload, null, Modifier.size(56.dp))
           Spacer(Modifier.height(16.dp))
-          Text("O disco esta vazio.", style = MaterialTheme.typography.titleMedium)
+          Text(
+            if (caminho.isEmpty()) "O disco esta vazio." else "Pasta vazia.",
+            style = MaterialTheme.typography.titleMedium,
+          )
           Spacer(Modifier.height(8.dp))
           Text(
-            "Toque em Guardar arquivo. O que entrar aqui tambem aparece no " +
-              "gerenciador de arquivos do celular, em Meu Disco.",
+            "Toque em Guardar aqui. O que entrar tambem aparece no gerenciador " +
+              "de arquivos do celular, em Meu Disco.",
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodyMedium,
           )
@@ -494,7 +589,26 @@ private fun Lista() {
       }
 
       LazyColumn(Modifier.fillMaxSize()) {
-        items(arquivos, key = { it.id }) { a ->
+
+        items(pastas, key = { "p:" + it.caminho }) { p ->
+          ListItem(
+            headlineContent = { Text(p.nome) },
+            supportingContent = {
+              val n = disco.indice.arquivosAbaixo(p.caminho).size
+              Text(if (n == 0) "vazia" else "$n arquivo(s)")
+            },
+            leadingContent = { Icon(Icons.Filled.Folder, null) },
+            trailingContent = {
+              IconButton(onClick = { apagandoPasta = p }) {
+                Icon(Icons.Filled.DeleteOutline, "Apagar pasta")
+              }
+            },
+            modifier = Modifier.clickable { caminho = p.caminho },
+          )
+          HorizontalDivider()
+        }
+
+        items(arquivos, key = { "a:" + it.id }) { a ->
           val inteiro = disco.indice.completo(a)
           ListItem(
             headlineContent = { Text(a.nome) },
@@ -503,41 +617,31 @@ private fun Lista() {
               val falta = if (inteiro) "" else " - incompleto"
               Text(Tamanho.humano(a.tamanho) + partes + falta)
             },
-            leadingContent = { Icon(Icons.Filled.InsertDriveFile, null) },
-            trailingContent = {
-              Row {
-                IconButton(
-                  enabled = inteiro,
-                  onClick = {
-                    escopo.launch {
-                      try {
-                        val f = withContext(Dispatchers.IO) { disco.baixar(a.id) }
-                        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.arquivos", f)
-                        ctx.startActivity(
-                          Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(uri, a.mime)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                          }
-                        )
-                      } catch (e: Throwable) {
-                        avisos.showSnackbar(e.message ?: "nao abriu")
-                      }
-                    }
-                  },
-                ) { Icon(Icons.Filled.OpenInNew, "Abrir") }
-                IconButton(onClick = {
-                  escopo.launch {
-                    try {
-                      withContext(Dispatchers.IO) { disco.apagar(a.id) }
-                      recarregar()
-                      avisos.showSnackbar("${a.nome} saiu do disco")
-                    } catch (e: Throwable) {
-                      avisos.showSnackbar(e.message ?: "nao apagou")
-                    }
-                  }
-                }) { Icon(Icons.Filled.DeleteOutline, "Apagar") }
-              }
+            leadingContent = {
+              Icon(
+                when (a.tipo) {
+                  Tipo.VIDEO -> Icons.Filled.PlayCircleOutline
+                  Tipo.IMAGEM -> Icons.Filled.Image
+                  Tipo.AUDIO -> Icons.Filled.MusicNote
+                  Tipo.OUTRO -> Icons.Filled.InsertDriveFile
+                },
+                null,
+              )
             },
+            trailingContent = {
+              IconButton(onClick = {
+                escopo.launch {
+                  try {
+                    withContext(Dispatchers.IO) { disco.apagar(a.id) }
+                    recarregar()
+                    avisos.showSnackbar("${a.nome} saiu do disco")
+                  } catch (e: Throwable) {
+                    avisos.showSnackbar(e.message ?: "nao apagou")
+                  }
+                }
+              }) { Icon(Icons.Filled.DeleteOutline, "Apagar") }
+            },
+            modifier = Modifier.clickable(enabled = inteiro) { vendo = a },
           )
           HorizontalDivider()
         }

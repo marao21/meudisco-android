@@ -18,6 +18,8 @@ object Fila {
     val nome: String,
     val uri: Uri? = null,
     val id: String? = null,
+    /** Para onde vai, quando e envio: "" e a raiz. */
+    val caminho: String = "",
   )
 
   data class Andando(
