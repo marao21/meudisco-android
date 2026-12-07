@@ -47,6 +47,16 @@ aqui o disco entra como **fonte de documentos do sistema** (`DocumentsProvider`)
   abre na tela. Video e audio de uma parte so tocam **em fluxo** — o player
   pede os pedacos ao Telegram conforme precisa, sem baixar tudo antes.
 
+## Sem internet
+
+A lista sai do catalogo local, entao ela aparece inteira mesmo offline. O que
+abre de verdade e o que esta no aparelho: **Deixar no aparelho**, no menu do
+arquivo, baixa e guarda fora do cache, onde o Android nao limpa. Quem esta
+guardado aparece marcado com "- no aparelho".
+
+Envio e download pedidos sem linha nao dao erro: voltam para a fila e seguem
+sozinhos quando a internet volta. Uma faixa no alto diz como esta a conexao.
+
 ## O que ainda nao faz
 
 - Fluxo so vale para arquivo de uma parte. Video acima de 512 MB, que foi

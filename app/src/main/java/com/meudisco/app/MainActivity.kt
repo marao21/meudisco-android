@@ -389,9 +389,11 @@ private fun Lista() {
   var movendo by remember { mutableStateOf<Guardado?>(null) }
   var fazendoLink by remember { mutableStateOf<String?>(null) }
   var linkPronto by remember { mutableStateOf<Pair<String, String>?>(null) }
+  var confirmandoSaida by remember { mutableStateOf(false) }
   val area = androidx.compose.ui.platform.LocalClipboardManager.current
   var quantoPreparado by remember { mutableStateOf(0f) }
 
+  val linha by Td.linha.collectAsStateWithLifecycle()
   val andando by Fila.andando.collectAsStateWithLifecycle()
   val esperando by Fila.esperando.collectAsStateWithLifecycle()
   val avisos = remember { SnackbarHostState() }
@@ -403,12 +405,15 @@ private fun Lista() {
 
   LaunchedEffect(caminho) { recarregar() }
 
+  // Sem internet a lista sai do catalogo local, calada: nada de erro na cara.
   LaunchedEffect(Unit) {
+    recarregar()
+    if (!Td.online()) return@LaunchedEffect
     sincronizando = true
     try {
       withContext(Dispatchers.IO) { disco.sincronizar() }
     } catch (e: Throwable) {
-      avisos.showSnackbar("nao consegui ler o disco: ${e.message}")
+      if (Td.online()) avisos.showSnackbar("nao consegui ler o disco: ${e.message}")
     }
     sincronizando = false
     recarregar()
@@ -565,6 +570,25 @@ private fun Lista() {
     )
   }
 
+  if (confirmandoSaida) {
+    AlertDialog(
+      onDismissRequest = { confirmandoSaida = false },
+      title = { Text("Sair da conta?") },
+      text = {
+        Text(
+          "Seus arquivos continuam no Telegram, mas voce vai ter que entrar de " +
+            "novo com o numero e o codigo para ver o disco."
+        )
+      },
+      confirmButton = {
+        TextButton(onClick = { confirmandoSaida = false; Td.sair() }) { Text("Sair") }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirmandoSaida = false }) { Text("Ficar") }
+      },
+    )
+  }
+
   movendo?.let { alvo ->
     val destinos = remember(alvo.id) {
       listOf("") + disco.indice.todasPastas().map { it.caminho }
@@ -711,7 +735,9 @@ private fun Lista() {
               recarregar()
             }
           }) { Icon(Icons.Filled.Refresh, "Reler o disco") }
-          IconButton(onClick = { Td.sair() }) { Icon(Icons.Filled.Logout, "Sair") }
+          IconButton(onClick = { confirmandoSaida = true }) {
+            Icon(Icons.Filled.Logout, "Sair")
+          }
         },
       )
     },
@@ -726,6 +752,33 @@ private fun Lista() {
     Column(Modifier.padding(pad).fillMaxSize()) {
 
       if (sincronizando) LinearProgressIndicator(Modifier.fillMaxWidth())
+
+      if (linha != Linha.BOA) {
+        val recado = when (linha) {
+          Linha.SEM_INTERNET -> "Sem internet - voce ve o que esta no aparelho"
+          Linha.CONECTANDO -> "Conectando ao Telegram..."
+          Linha.ATUALIZANDO -> "Atualizando..."
+          Linha.BOA -> ""
+        }
+        Surface(
+          color = if (linha == Linha.SEM_INTERNET) MaterialTheme.colorScheme.errorContainer
+          else MaterialTheme.colorScheme.secondaryContainer,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              if (linha == Linha.SEM_INTERNET) Icons.Filled.CloudOff else Icons.Filled.CloudSync,
+              null,
+              Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(recado, style = MaterialTheme.typography.bodySmall)
+          }
+        }
+      }
 
       if (caminho.isNotEmpty()) {
         Text(
@@ -812,7 +865,8 @@ private fun Lista() {
               val partes = if (a.partes > 1) " - ${a.partes} partes" else ""
               val falta = if (inteiro) "" else " - incompleto"
               val comLink = if (disco.indice.link(a.id) != null) " - com link" else ""
-              Text(Tamanho.humano(a.tamanho) + partes + falta + comLink)
+              val noAparelho = if (a.fixado) " - no aparelho" else ""
+              Text(Tamanho.humano(a.tamanho) + partes + falta + comLink + noAparelho)
             },
             leadingContent = {
               Icon(
@@ -865,6 +919,46 @@ private fun Lista() {
                               avisos.showSnackbar("o link de ${a.nome} parou de funcionar")
                             } catch (e: Throwable) {
                               avisos.showSnackbar(e.message ?: "nao consegui tirar")
+                            }
+                          }
+                        },
+                      )
+                    }
+                    if (a.fixado) {
+                      DropdownMenuItem(
+                        text = { Text("Tirar do aparelho") },
+                        leadingIcon = { Icon(Icons.Filled.CloudOff, null) },
+                        onClick = {
+                          menu = false
+                          disco.desfixar(a.id)
+                          recarregar()
+                          escopo.launch { avisos.showSnackbar("${a.nome} nao abre mais sem internet") }
+                        },
+                      )
+                    } else {
+                      DropdownMenuItem(
+                        text = { Text("Deixar no aparelho") },
+                        leadingIcon = { Icon(Icons.Filled.DownloadForOffline, null) },
+                        enabled = inteiro,
+                        onClick = {
+                          menu = false
+                          escopo.launch {
+                            preparando = a.nome
+                            quantoPreparado = 0f
+                            try {
+                              withContext(Dispatchers.IO) {
+                                disco.fixar(a.id) { p ->
+                                  quantoPreparado =
+                                    if (p.total > 0) (p.feito.toFloat() / p.total).coerceIn(0f, 1f)
+                                    else 0f
+                                }
+                              }
+                              preparando = null
+                              recarregar()
+                              avisos.showSnackbar("${a.nome} abre sem internet agora")
+                            } catch (e: Throwable) {
+                              preparando = null
+                              avisos.showSnackbar(e.message ?: "nao consegui guardar")
                             }
                           }
                         },

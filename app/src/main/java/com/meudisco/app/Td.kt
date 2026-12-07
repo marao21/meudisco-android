@@ -32,6 +32,9 @@ sealed interface Porta {
   data class Travou(val recado: String) : Porta
 }
 
+/** Como esta a linha com o Telegram neste instante. */
+enum class Linha { SEM_INTERNET, CONECTANDO, ATUALIZANDO, BOA }
+
 class ErroTd(val codigo: Int, recado: String) : Exception(recado)
 
 /**
@@ -51,7 +54,11 @@ object Td {
   /** Todo update cru do TDLib, para quem quiser escutar (progresso de arquivo, etc). */
   val avisos: SharedFlow<TdApi.Object> = _avisos.asSharedFlow()
 
+  private val _linha = MutableStateFlow(Linha.CONECTANDO)
+  val linha: StateFlow<Linha> = _linha.asStateFlow()
+
   @Volatile private var meuId: Long = 0
+  @Volatile private var saindoDeProposito = false
 
   fun iniciar(contexto: Context) {
     if (cliente != null) return
@@ -62,6 +69,10 @@ object Td {
     } catch (_: Throwable) {
     }
 
+    abrirCliente()
+  }
+
+  private fun abrirCliente() {
     cliente = Client.create(
       { obj -> aoReceber(obj) },
       { e -> _porta.value = Porta.Travou(e.message ?: "erro no TDLib") },
@@ -72,6 +83,14 @@ object Td {
   private fun aoReceber(obj: TdApi.Object) {
     if (obj is TdApi.UpdateAuthorizationState) {
       aoMudarLogin(obj.authorizationState)
+    }
+    if (obj is TdApi.UpdateConnectionState) {
+      _linha.value = when (obj.state) {
+        is TdApi.ConnectionStateReady -> Linha.BOA
+        is TdApi.ConnectionStateUpdating -> Linha.ATUALIZANDO
+        is TdApi.ConnectionStateWaitingForNetwork -> Linha.SEM_INTERNET
+        else -> Linha.CONECTANDO
+      }
     }
     _avisos.tryEmit(obj)
   }
@@ -115,9 +134,17 @@ object Td {
       }
 
       is TdApi.AuthorizationStateClosed -> {
+        // O TDLib se fecha sozinho de vez em quando (memoria curta, reinicio
+        // interno) e tambem depois de sair. Antes o app ficava parado numa
+        // tela morta: agora abre outro cliente, que recarrega a sessao do
+        // disco. Depois de uma saida de proposito, ele vai cair na tela de
+        // telefone, que e o certo.
         cliente = null
         meuId = 0
-        _porta.value = Porta.Fechada
+        _porta.value = Porta.Iniciando
+        _linha.value = Linha.CONECTANDO
+        saindoDeProposito = false
+        abrirCliente()
       }
 
       is TdApi.AuthorizationStateLoggingOut -> _porta.value = Porta.Iniciando
@@ -214,8 +241,13 @@ object Td {
   }
 
   fun sair() {
+    saindoDeProposito = true
     cliente?.send(TdApi.LogOut()) {}
   }
+
+  /** Esta logado e com linha boa o bastante para pedir coisa ao Telegram. */
+  fun online(): Boolean =
+    _porta.value is Porta.Dentro && _linha.value != Linha.SEM_INTERNET
 
   private fun recadoBonito(e: TdApi.Error): String = when {
     e.message.contains("PHONE_CODE_INVALID") -> "Codigo errado."

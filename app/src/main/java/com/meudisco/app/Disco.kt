@@ -195,11 +195,23 @@ class Disco(private val ctx: Context) {
    * Junta todas as partes num arquivo unico no cache e devolve ele.
    * Se ja estiver pronto do download anterior, devolve na hora.
    */
-  suspend fun baixar(id: String, andamento: (Passo) -> Unit = {}): File {
+  suspend fun baixar(
+    id: String,
+    guardarDeVez: Boolean = false,
+    andamento: (Passo) -> Unit = {},
+  ): File {
     val a = indice.pegar(id) ?: throw IllegalArgumentException("arquivo $id nao esta no indice")
-    val destino = File(cacheLeitura(), "${a.id}-${a.nome}")
+    jaNoAparelho(a)?.let { pronto ->
+      // Se ja esta no cache e agora e para guardar de vez, so muda de lugar.
+      if (guardarDeVez && pronto.parentFile != pastaOffline()) {
+        val firme = File(pastaOffline(), "${a.id}-${a.nome}")
+        firme.parentFile?.mkdirs()
+        if (pronto.renameTo(firme)) return firme
+      }
+      return pronto
+    }
+    val destino = File(if (guardarDeVez) pastaOffline() else cacheLeitura(), "${a.id}-${a.nome}")
     destino.parentFile?.mkdirs()
-    if (destino.exists() && destino.length() == a.tamanho && a.tamanho > 0) return destino
 
     val partes = indice.partes(a.id)
     if (partes.size != a.partes) throw IllegalStateException("faltam partes de ${a.nome}")
@@ -246,6 +258,7 @@ class Disco(private val ctx: Context) {
    */
   suspend fun sincronizar(): Int {
     val chat = Td.discoChatId()
+    val eramFixados = indice.fixados().map { it.id }.toSet()
     indice.limpar()
 
     val fichas = HashMap<String, Guardado>()
@@ -281,6 +294,7 @@ class Disco(private val ctx: Context) {
       if (lote.nextFromMessageId == 0L) break
       de = lote.nextFromMessageId
     }
+    for (id in eramFixados) if (indice.pegar(id) != null) indice.marcarFixado(id, true)
     return achados
   }
 
@@ -295,6 +309,7 @@ class Disco(private val ctx: Context) {
       Td.pedir(TdApi.DeleteMessages().apply { chatId = chat; messageIds = ids; revoke = true })
     }
     File(cacheLeitura(), "${a.id}-${a.nome}").delete()
+    File(pastaOffline(), "${a.id}-${a.nome}").delete()
     indice.apagar(id)
   }
 
@@ -475,15 +490,44 @@ class Disco(private val ctx: Context) {
       ?: throw IllegalStateException("a parte $parte nao e mais um arquivo")
   }
 
-  /** O arquivo ja esta inteiro no cache? */
+  /**
+   * O arquivo inteiro ja esta no aparelho? Procura primeiro no que foi
+   * guardado de proposito, depois no cache.
+   */
   fun jaNoAparelho(a: Guardado): File? {
-    val f = File(cacheLeitura(), "${a.id}-${a.nome}")
-    return if (f.exists() && a.tamanho > 0 && f.length() == a.tamanho) f else null
+    for (pasta in listOf(pastaOffline(), cacheLeitura())) {
+      val f = File(pasta, "${a.id}-${a.nome}")
+      if (f.exists() && a.tamanho > 0 && f.length() == a.tamanho) return f
+    }
+    return null
   }
+
+  /**
+   * Guarda o arquivo no aparelho de vez: fica fora do cache, entao o Android
+   * nao apaga, e abre sem internet.
+   */
+  suspend fun fixar(id: String, andamento: (Passo) -> Unit = {}) {
+    baixar(id, guardarDeVez = true, andamento = andamento)
+    indice.marcarFixado(id, true)
+  }
+
+  /** Para de guardar no aparelho. O arquivo continua no Telegram. */
+  fun desfixar(id: String) {
+    val a = indice.pegar(id) ?: return
+    File(pastaOffline(), "${a.id}-${a.nome}").delete()
+    indice.marcarFixado(id, false)
+  }
+
+  /** Quanto o disco esta ocupando no aparelho. */
+  fun pesoNoAparelho(): Long =
+    (pastaOffline().listFiles()?.sumOf { it.length() } ?: 0L) +
+      (cacheLeitura().listFiles()?.sumOf { it.length() } ?: 0L)
 
   // ---- utilidades ----
 
   fun cacheEnvio(): File = File(ctx.cacheDir, "subindo").apply { mkdirs() }
+  /** Fora do cache: o Android nao limpa isto sozinho. */
+  fun pastaOffline(): File = File(ctx.filesDir, "offline").apply { mkdirs() }
   fun cacheLeitura(): File = File(ctx.cacheDir, "lendo").apply { mkdirs() }
 
   /** Nome que pode virar arquivo no cache sem brigar com o sistema. */

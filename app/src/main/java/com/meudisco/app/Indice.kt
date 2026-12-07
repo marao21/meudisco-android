@@ -15,6 +15,8 @@ data class Guardado(
   val criado: Long,
   /** Pasta onde ele mora: "" e a raiz, "fotos/2024" e uma pasta dentro de outra. */
   val caminho: String = "",
+  /** Guardado de proposito no aparelho, para abrir sem internet. */
+  val fixado: Boolean = false,
 ) {
   val tipo: Tipo get() = Tipo.de(mime, nome)
 }
@@ -54,7 +56,7 @@ data class Pasta(val caminho: String, val criado: Long) {
  * legenda, com o caminho da pasta dentro); isto aqui e so o atalho para nao
  * varrer o chat toda vez.
  */
-class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 3) {
+class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 4) {
 
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
@@ -66,7 +68,8 @@ class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 3) {
         mime TEXT NOT NULL,
         partes INTEGER NOT NULL,
         criado INTEGER NOT NULL,
-        caminho TEXT NOT NULL DEFAULT ''
+        caminho TEXT NOT NULL DEFAULT '',
+        fixado INTEGER NOT NULL DEFAULT 0
       )
       """.trimIndent()
     )
@@ -115,6 +118,8 @@ class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 3) {
     }
     // Os links nao se reconstroem sozinhos: a tabela entra sem derrubar nada.
     if (antes < 3) criarTabelaLink(db)
+    // "fixado" marca o que fica no aparelho para abrir sem internet.
+    if (antes < 4) db.execSQL("ALTER TABLE arquivo ADD COLUMN fixado INTEGER NOT NULL DEFAULT 0")
   }
 
   // ---- arquivos ----
@@ -126,6 +131,7 @@ class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 3) {
         put("id", a.id); put("nome", a.nome); put("tamanho", a.tamanho)
         put("mime", a.mime); put("partes", a.partes); put("criado", a.criado)
         put("caminho", a.caminho)
+        put("fixado", if (a.fixado) 1 else 0)
       },
       SQLiteDatabase.CONFLICT_REPLACE,
     )
@@ -144,11 +150,11 @@ class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 3) {
   }
 
   private val colunas =
-    "SELECT id,nome,tamanho,mime,partes,criado,caminho FROM arquivo"
+    "SELECT id,nome,tamanho,mime,partes,criado,caminho,fixado FROM arquivo"
 
   private fun ler(c: android.database.Cursor): Guardado = Guardado(
     c.getString(0), c.getString(1), c.getLong(2), c.getString(3),
-    c.getInt(4), c.getLong(5), c.getString(6),
+    c.getInt(4), c.getLong(5), c.getString(6), c.getInt(7) == 1,
   )
 
   /** Os arquivos de uma pasta so, sem entrar nas de dentro. */
@@ -243,6 +249,21 @@ class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 3) {
 
   fun apagarPasta(caminho: String) {
     writableDatabase.delete("pasta", "caminho=? OR caminho LIKE ?", arrayOf(caminho, "$caminho/%"))
+  }
+
+  fun marcarFixado(id: String, fixado: Boolean) {
+    writableDatabase.update(
+      "arquivo", ContentValues().apply { put("fixado", if (fixado) 1 else 0) },
+      "id=?", arrayOf(id),
+    )
+  }
+
+  /** O que esta guardado no aparelho e abre sem internet. */
+  fun fixados(): List<Guardado> {
+    val fora = mutableListOf<Guardado>()
+    readableDatabase.rawQuery("$colunas WHERE fixado=1", null)
+      .use { c -> while (c.moveToNext()) fora += ler(c) }
+    return fora
   }
 
   /** Muda a pasta de um arquivo. */

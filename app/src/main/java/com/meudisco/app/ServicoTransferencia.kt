@@ -62,6 +62,14 @@ class ServicoTransferencia : Service() {
         }
         Fila.mexeu.tryEmit(Unit)
       } catch (e: Throwable) {
+        if (!Td.online()) {
+          // Sem internet nao e erro do arquivo: ele volta para a fila e
+          // espera a linha voltar.
+          Fila.por(t)
+          Fila.recados.tryEmit("sem internet: ${t.nome} fica esperando")
+          Fila.andando.value = null
+          break
+        }
         Fila.recados.tryEmit("${t.nome}: ${e.message ?: "falhou"}")
       } finally {
         Fila.andando.value = null
