@@ -183,6 +183,9 @@ class Disco(private val ctx: Context) {
           video = local
           supportsStreaming = true
           caption = legenda
+          // O TDLib le esta lista sem conferir se veio vazia: deixar nula
+          // derruba o envio. E por isso que o video ia parar como documento.
+          addedStickerFileIds = IntArray(0)
         }
       } else {
         TdApi.InputMessageDocument().apply {
@@ -491,8 +494,12 @@ class Disco(private val ctx: Context) {
       Tipo.VIDEO -> TdApi.InputMessageVideo().apply {
         video = arquivo
         supportsStreaming = true
+        addedStickerFileIds = IntArray(0)
       }
-      Tipo.IMAGEM -> TdApi.InputMessagePhoto().apply { photo = arquivo }
+      Tipo.IMAGEM -> TdApi.InputMessagePhoto().apply {
+        photo = arquivo
+        addedStickerFileIds = IntArray(0)
+      }
       else -> null
     }
 
@@ -532,8 +539,16 @@ class Disco(private val ctx: Context) {
       }
     }
 
-    // 3) Nem midia e, ou nada deu certo: vai como documento e o link fica
-    //    sendo o da pagina do post.
+    // Video e imagem tem que sair como midia: so assim o endereco termina
+    // em .mp4 ou .jpg e abre fora do Telegram. Virar documento aqui daria
+    // um link que leva de volta para o Telegram, que nao serve. Melhor
+    // dizer o que deu errado.
+    if (a.tipo == Tipo.VIDEO || a.tipo == Tipo.IMAGEM) {
+      throw ultimaFalha
+        ?: IllegalStateException("o Telegram nao aceitou ${a.nome} como midia")
+    }
+
+    // 3) Nem midia e: vai como documento e o link fica sendo o da pagina.
     val mandadas = try {
       Td.pedir(
         TdApi.ForwardMessages().apply {
