@@ -542,9 +542,14 @@ private fun Lista() {
           Card { Text(url, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium) }
           Spacer(Modifier.height(12.dp))
           Text(
-            "Ja esta copiado. Abre em qualquer navegador, no celular ou no PC, " +
-              "com ou sem Telegram instalado. Para desfazer, use Tirar o link no " +
-              "menu do arquivo.",
+            if ("telesco.pe" in url)
+              "Ja esta copiado. E o endereco do arquivo em si: abre direto em " +
+                "qualquer navegador, sem pagina no meio. Para desfazer, use " +
+                "Tirar o link no menu do arquivo."
+            else
+              "Ja esta copiado. Abre a pagina do arquivo em qualquer navegador, " +
+                "com ou sem Telegram instalado. Para desfazer, use Tirar o link " +
+                "no menu do arquivo.",
             style = MaterialTheme.typography.bodySmall,
           )
         }

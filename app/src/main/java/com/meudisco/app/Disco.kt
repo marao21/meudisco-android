@@ -3,8 +3,10 @@ package com.meudisco.app
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.TdApi
 import org.json.JSONObject
@@ -383,29 +385,88 @@ class Disco(private val ctx: Context) {
     )
 
     val vitrine = garantirVitrine()
-    val origem = Td.discoChatId()
     val parte = indice.partes(id).first()
+
+    val nova = publicarNaVitrine(vitrine, a, parte.msgId)
+    val firme = esperarFirmar(nova)
+
+    val doPost = Td.pedir(
+      TdApi.GetMessageLink().apply { chatId = vitrine; messageId = firme }
+    ).link
+
+    // O que o dono quer e o endereco do arquivo em si. Se a pagina do post
+    // nao expuser, o link do post ainda abre no navegador.
+    // O Telegram leva um instante para montar a pagina do post recem-criado.
+    var direto: String? = null
+    repeat(4) { volta ->
+      if (direto == null) {
+        if (volta > 0) kotlinx.coroutines.delay(1500)
+        direto = withContext(Dispatchers.IO) { LinkDireto.de(doPost) }
+      }
+    }
+    val url = direto ?: doPost
+
+    indice.guardarLink(id, firme, url)
+    return url
+  }
+
+  /**
+   * Poe uma copia no canal publico. Video vai como video e imagem como
+   * imagem, nao como documento: so assim o Telegram serve o arquivo pela
+   * CDN dele, com endereco terminando em .mp4 ou .jpg. O resto vai como
+   * documento mesmo, e fica com o link da pagina do post.
+   *
+   * Nada sobe de novo: o arquivo ja esta no Telegram, e o que viaja e a
+   * referencia a ele.
+   */
+  private suspend fun publicarNaVitrine(
+    vitrine: Long,
+    a: Guardado,
+    msgNaOrigem: Long,
+  ): TdApi.Message {
+    val remoto = runCatching {
+      val fileId = fileIdDaParte(a.id, 0)
+      Td.pedir(TdApi.GetFile().apply { this.fileId = fileId }).remote?.id
+    }.getOrNull()
+
+    val comoMidia: TdApi.InputMessageContent? = when {
+      remoto.isNullOrEmpty() -> null
+      a.tipo == Tipo.VIDEO -> TdApi.InputMessageVideo().apply {
+        video = TdApi.InputFileRemote(remoto)
+        supportsStreaming = true
+      }
+      a.tipo == Tipo.IMAGEM -> TdApi.InputMessagePhoto().apply {
+        photo = TdApi.InputFileRemote(remoto)
+      }
+      else -> null
+    }
+
+    if (comoMidia != null) {
+      try {
+        return Td.pedir(
+          TdApi.SendMessage().apply {
+            chatId = vitrine
+            inputMessageContent = comoMidia
+            options = TdApi.MessageSendOptions().apply { disableNotification = true }
+          }
+        )
+      } catch (_: Throwable) {
+        // O Telegram recusou tratar como midia: segue como documento.
+      }
+    }
 
     val mandadas = Td.pedir(
       TdApi.ForwardMessages().apply {
         chatId = vitrine
-        fromChatId = origem
-        messageIds = longArrayOf(parte.msgId)
+        fromChatId = Td.discoChatId()
+        messageIds = longArrayOf(msgNaOrigem)
         sendCopy = true
         removeCaption = true
         options = TdApi.MessageSendOptions().apply { disableNotification = true }
       }
     )
-    val nova = mandadas.messages?.firstOrNull()
+    return mandadas.messages?.firstOrNull()
       ?: throw IllegalStateException("o Telegram nao copiou o arquivo para o canal")
-
-    // A copia tambem sobe de forma assincrona: esperar o id definitivo.
-    val firme = esperarFirmar(nova)
-    val link = Td.pedir(
-      TdApi.GetMessageLink().apply { chatId = vitrine; messageId = firme }
-    )
-    indice.guardarLink(id, firme, link.link)
-    return link.link
   }
 
   private suspend fun esperarFirmar(m: TdApi.Message): Long {

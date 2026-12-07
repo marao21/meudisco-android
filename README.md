@@ -29,6 +29,11 @@ aqui o disco entra como **fonte de documentos do sistema** (`DocumentsProvider`)
 - **Pastas**: criar, entrar, guardar arquivo dentro, apagar com o que tem
   dentro. O caminho viaja na legenda da mensagem, entao as pastas voltam junto
   com os arquivos em outro aparelho.
+- **Link direto do arquivo**: video sai com endereco terminando em `.mp4` e
+  imagem em `.jpg`, servidos pela CDN do Telegram, que aceita faixa (da para
+  arrastar o video) e manda `Access-Control-Allow-Origin: *`. Para isso a copia
+  publica vai como video/imagem, nao como documento. O que nao for midia fica
+  com o link da pagina do post.
 - **Link para navegador**, em um toque: o app cria sozinho, na primeira vez,
   um canal publico de endereco sorteado que serve de vitrine, copia o arquivo
   para la e devolve um `t.me/...` ja na area de transferencia. Abre em qualquer
