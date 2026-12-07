@@ -387,7 +387,6 @@ private fun Lista() {
   var apagandoPasta by remember { mutableStateOf<Pasta?>(null) }
   var preparando by remember { mutableStateOf<String?>(null) }
   var movendo by remember { mutableStateOf<Guardado?>(null) }
-  var pedindoCanal by remember { mutableStateOf<Guardado?>(null) }
   var fazendoLink by remember { mutableStateOf<String?>(null) }
   var linkPronto by remember { mutableStateOf<Pair<String, String>?>(null) }
   val area = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -496,11 +495,11 @@ private fun Lista() {
     )
   }
 
-  fun gerarLink(a: Guardado, usuario: String) {
+  fun gerarLink(a: Guardado) {
     escopo.launch {
       fazendoLink = a.nome
       try {
-        val url = withContext(Dispatchers.IO) { disco.criarLink(a.id, usuario) }
+        val url = withContext(Dispatchers.IO) { disco.criarLink(a.id) }
         fazendoLink = null
         linkPronto = a.nome to url
         recarregar()
@@ -509,56 +508,6 @@ private fun Lista() {
         avisos.showSnackbar(e.message ?: "nao consegui criar o link")
       }
     }
-  }
-
-  pedindoCanal?.let { alvo ->
-    var usuario by remember { mutableStateOf("") }
-    AlertDialog(
-      onDismissRequest = { pedindoCanal = null },
-      title = { Text("Criar o canal de links") },
-      text = {
-        Column {
-          Text(
-            "Para ter link que abre no navegador, o app cria um canal publico " +
-              "no seu Telegram. So vai para la o que voce mandar virar link — o " +
-              "resto do disco continua privado, nas Mensagens Salvas.",
-            style = MaterialTheme.typography.bodyMedium,
-          )
-          Spacer(Modifier.height(12.dp))
-          Text(
-            "Atencao: o canal e publico. Quem souber o endereco ve o que estiver " +
-              "la dentro, mesmo sem o link exato.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-          )
-          Spacer(Modifier.height(12.dp))
-          OutlinedTextField(
-            value = usuario,
-            onValueChange = { usuario = it.filter { c -> c.isLetterOrDigit() || c == '_' } },
-            label = { Text("Endereco do canal") },
-            prefix = { Text("t.me/") },
-            singleLine = true,
-          )
-          Spacer(Modifier.height(4.dp))
-          Text(
-            "Minimo 5 caracteres, letras e numeros. Precisa estar livre no Telegram.",
-            style = MaterialTheme.typography.bodySmall,
-          )
-        }
-      },
-      confirmButton = {
-        TextButton(
-          enabled = usuario.length >= 5,
-          onClick = {
-            val a = alvo
-            val u = usuario
-            pedindoCanal = null
-            gerarLink(a, u)
-          },
-        ) { Text("Criar") }
-      },
-      dismissButton = { TextButton(onClick = { pedindoCanal = null }) { Text("Deixa") } },
-    )
   }
 
   fazendoLink?.let { nome ->
@@ -577,6 +526,9 @@ private fun Lista() {
   }
 
   linkPronto?.let { (nome, url) ->
+    LaunchedEffect(url) {
+      area.setText(androidx.compose.ui.text.AnnotatedString(url))
+    }
     AlertDialog(
       onDismissRequest = { linkPronto = null },
       title = { Text("Link de $nome") },
@@ -585,20 +537,14 @@ private fun Lista() {
           Card { Text(url, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium) }
           Spacer(Modifier.height(12.dp))
           Text(
-            "Abre em qualquer navegador, no celular ou no PC, com ou sem Telegram " +
-              "instalado. Para desfazer, use Tirar o link no menu do arquivo.",
+            "Ja esta copiado. Abre em qualquer navegador, no celular ou no PC, " +
+              "com ou sem Telegram instalado. Para desfazer, use Tirar o link no " +
+              "menu do arquivo.",
             style = MaterialTheme.typography.bodySmall,
           )
         }
       },
       confirmButton = {
-        TextButton(onClick = {
-          area.setText(androidx.compose.ui.text.AnnotatedString(url))
-          linkPronto = null
-          escopo.launch { avisos.showSnackbar("link copiado") }
-        }) { Text("Copiar") }
-      },
-      dismissButton = {
         TextButton(onClick = {
           val texto = url
           linkPronto = null
@@ -612,6 +558,9 @@ private fun Lista() {
             )
           )
         }) { Text("Enviar") }
+      },
+      dismissButton = {
+        TextButton(onClick = { linkPronto = null }) { Text("Fechar") }
       },
     )
   }
@@ -895,7 +844,7 @@ private fun Lista() {
                         enabled = inteiro && a.partes == 1,
                         onClick = {
                           menu = false
-                          if (Vitrine.existe(ctx)) gerarLink(a, "") else pedindoCanal = a
+                          gerarLink(a)
                         },
                       )
                     } else {

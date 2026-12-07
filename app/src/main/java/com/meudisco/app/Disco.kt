@@ -304,38 +304,61 @@ class Disco(private val ctx: Context) {
    * Cria (ou reusa) o canal publico que serve de vitrine. So vai para la o
    * que voce mandar virar link; o disco continua nas Mensagens Salvas.
    */
-  suspend fun garantirVitrine(usuarioEscolhido: String): Long {
+  suspend fun garantirVitrine(): Long {
     val jaTem = Vitrine.chatId(ctx)
     if (jaTem != 0L && Vitrine.usuario(ctx).isNotEmpty()) return jaTem
-
-    val usuario = usuarioEscolhido.trim().removePrefix("@")
-    require(usuario.length >= 5) { "o nome de usuario precisa de pelo menos 5 letras" }
 
     val chat = Td.pedir(
       TdApi.CreateNewSupergroupChat().apply {
         title = "Meu Disco"
         isChannel = true
-        description = "Arquivos que eu compartilhei por link"
+        description = "Arquivos compartilhados por link"
       }
     )
     val supergrupo = (chat.type as? TdApi.ChatTypeSupergroup)?.supergroupId
       ?: throw IllegalStateException("o Telegram nao devolveu um canal")
 
-    Td.pedir(
-      TdApi.SetSupergroupUsername().apply {
-        supergroupId = supergrupo
-        username = usuario
+    // O endereco e sorteado: o dono do disco nao tem que inventar nome.
+    var ultimoErro: String? = null
+    repeat(8) {
+      val tentativa = sortearEndereco()
+      try {
+        Td.pedir(
+          TdApi.SetSupergroupUsername().apply {
+            supergroupId = supergrupo
+            username = tentativa
+          }
+        )
+        Vitrine.guardar(ctx, chat.id, tentativa)
+        return chat.id
+      } catch (e: ErroTd) {
+        ultimoErro = e.message
+        val recado = e.message ?: ""
+        val vaiAdiantarTentarDeNovo =
+          "OCCUPIED" in recado || "INVALID" in recado || "PURCHASE" in recado
+        if (!vaiAdiantarTentarDeNovo) throw e
       }
+    }
+    throw IllegalStateException(
+      "nao consegui um endereco livre para o canal" + (ultimoErro?.let { ": $it" } ?: "")
     )
-    Vitrine.guardar(ctx, chat.id, usuario)
-    return chat.id
+  }
+
+  /** Letra na frente, depois letras e numeros: o formato que o Telegram aceita. */
+  private fun sortearEndereco(): String {
+    val letras = "abcdefghijklmnopqrstuvwxyz"
+    val tudo = letras + "0123456789"
+    val r = java.security.SecureRandom()
+    val sb = StringBuilder("d")
+    repeat(11) { sb.append(tudo[r.nextInt(tudo.length)]) }
+    return sb.toString()
   }
 
   /**
    * Devolve um endereco que abre em qualquer navegador. Uma copia do arquivo
    * vai para o canal publico; o link aponta para ela.
    */
-  suspend fun criarLink(id: String, usuarioSeNaoTiver: String = ""): String {
+  suspend fun criarLink(id: String): String {
     val a = indice.pegar(id) ?: throw IllegalArgumentException("arquivo nao esta no indice")
     indice.link(id)?.let { return it.second }
 
@@ -344,7 +367,7 @@ class Disco(private val ctx: Context) {
         "em uma mensagem (ate ${Tamanho.humano(PEDACO)})"
     )
 
-    val vitrine = garantirVitrine(usuarioSeNaoTiver)
+    val vitrine = garantirVitrine()
     val origem = Td.discoChatId()
     val parte = indice.partes(id).first()
 

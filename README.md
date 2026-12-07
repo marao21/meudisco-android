@@ -29,10 +29,11 @@ aqui o disco entra como **fonte de documentos do sistema** (`DocumentsProvider`)
 - **Pastas**: criar, entrar, guardar arquivo dentro, apagar com o que tem
   dentro. O caminho viaja na legenda da mensagem, entao as pastas voltam junto
   com os arquivos em outro aparelho.
-- **Link para navegador**: cria um canal publico no seu Telegram que serve de
-  vitrine, copia o arquivo para la e devolve um `t.me/...` que abre em qualquer
+- **Link para navegador**, em um toque: o app cria sozinho, na primeira vez,
+  um canal publico de endereco sorteado que serve de vitrine, copia o arquivo
+  para la e devolve um `t.me/...` ja na area de transferencia. Abre em qualquer
   navegador, com ou sem Telegram instalado. So vai para a vitrine o que voce
-  mandar virar link. Da para tirar o link depois.
+  mandar virar link, e da para tirar depois.
 - **Mover de pasta**: no menu de tres pontinhos do arquivo. A legenda da
   mensagem no Telegram e reescrita junto, entao a mudanca sobrevive ao
   "Reler o disco" e vale em qualquer aparelho.
