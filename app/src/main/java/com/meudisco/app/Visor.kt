@@ -3,6 +3,7 @@ package com.meudisco.app
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,7 +33,7 @@ import java.io.File
  */
 @OptIn(UnstableApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun Visor(a: Guardado, fechar: () -> Unit) {
+fun Visor(a: Guardado, mandar: () -> Unit = {}, fechar: () -> Unit) {
   val ctx = LocalContext.current
   val disco = App.disco
 
@@ -70,6 +71,9 @@ fun Visor(a: Guardado, fechar: () -> Unit) {
         title = { Text(a.nome, maxLines = 1) },
         navigationIcon = {
           IconButton(onClick = fechar) { Icon(Icons.Filled.ArrowBack, "Voltar") }
+        },
+        actions = {
+          IconButton(onClick = mandar) { Icon(Icons.Filled.Share, "Compartilhar") }
         },
       )
     },
@@ -141,21 +145,15 @@ fun Visor(a: Guardado, fechar: () -> Unit) {
             color = Color.Gray,
           )
           Spacer(Modifier.height(16.dp))
-          Button(onClick = { abrirFora(ctx, pronto!!, a.mime) }) { Text("Abrir em outro app") }
+          Row {
+            Button(onClick = { Mandar.abrir(ctx, pronto!!, a.mime) }) { Text("Abrir em outro app") }
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(onClick = mandar) { Text("Compartilhar") }
+          }
         }
 
         else -> CircularProgressIndicator()
       }
     }
   }
-}
-
-fun abrirFora(ctx: android.content.Context, f: File, mime: String) {
-  val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.arquivos", f)
-  ctx.startActivity(
-    android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-      setDataAndType(uri, mime)
-      addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-  )
 }

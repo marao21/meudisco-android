@@ -29,6 +29,12 @@ aqui o disco entra como **fonte de documentos do sistema** (`DocumentsProvider`)
 - **Pastas**: criar, entrar, guardar arquivo dentro, apagar com o que tem
   dentro. O caminho viaja na legenda da mensagem, entao as pastas voltam junto
   com os arquivos em outro aparelho.
+- **Compartilhar**: botao em cada arquivo e no visor. Traz do Telegram se
+  precisar e abre o Compartilhar do Android — WhatsApp, Telegram, e-mail,
+  Bluetooth, mandar para o computador, o que estiver no aparelho.
+- **Receber do Compartilhar**: o Meu Disco aparece na lista de apps quando voce
+  compartilha algo de qualquer lugar do celular. O arquivo vai para a pasta que
+  estiver aberta no app.
 - **Visor dentro do app**: video e audio tocam com controle de player, imagem
   abre na tela. Video e audio de uma parte so tocam **em fluxo** — o player
   pede os pedacos ao Telegram conforme precisa, sem baixar tudo antes.

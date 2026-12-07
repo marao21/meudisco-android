@@ -36,9 +36,16 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
+  override fun onNewIntent(novo: Intent) {
+    super.onNewIntent(novo)
+    setIntent(novo)
+    Recebidos.pegarDe(novo)
+  }
+
   override fun onCreate(estado: Bundle?) {
     super.onCreate(estado)
     Td.iniciar(this)
+    Recebidos.pegarDe(intent)
 
     setContent {
       MaterialTheme(colorScheme = darkColorScheme()) {
@@ -378,6 +385,8 @@ private fun Lista() {
   var vendo by remember { mutableStateOf<Guardado?>(null) }
   var criandoPasta by remember { mutableStateOf(false) }
   var apagandoPasta by remember { mutableStateOf<Pasta?>(null) }
+  var preparando by remember { mutableStateOf<String?>(null) }
+  var quantoPreparado by remember { mutableStateOf(0f) }
 
   val andando by Fila.andando.collectAsStateWithLifecycle()
   val esperando by Fila.esperando.collectAsStateWithLifecycle()
@@ -400,6 +409,26 @@ private fun Lista() {
     sincronizando = false
     recarregar()
   }
+  LaunchedEffect(Unit) {
+    Recebidos.chegando.collect { vindos ->
+      if (vindos.isEmpty()) return@collect
+      for (u in vindos) {
+        try {
+          ctx.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: SecurityException) {
+        }
+        Fila.por(Fila.Tarefa(Fila.Tipo.SUBIR, nomeCurto(u), uri = u, caminho = caminho))
+      }
+      Recebidos.limpar()
+      ServicoTransferencia.acordar(ctx)
+      val onde = if (caminho.isEmpty()) "no disco" else "em $caminho"
+      avisos.showSnackbar(
+        if (vindos.size == 1) "guardando 1 arquivo $onde"
+        else "guardando ${vindos.size} arquivos $onde"
+      )
+    }
+  }
+
   LaunchedEffect(Unit) { Fila.mexeu.collect { recarregar() } }
   LaunchedEffect(Unit) { Fila.recados.collect { avisos.showSnackbar(it) } }
 
@@ -416,10 +445,56 @@ private fun Lista() {
     }
   }
 
+  fun mandarPara(a: Guardado) {
+    escopo.launch {
+      try {
+        val pronto = disco.jaNoAparelho(a)
+        val f = if (pronto != null) pronto else {
+          preparando = a.nome
+          quantoPreparado = 0f
+          val baixado = withContext(Dispatchers.IO) {
+            disco.baixar(a.id) { p ->
+              quantoPreparado = if (p.total > 0) (p.feito.toFloat() / p.total).coerceIn(0f, 1f) else 0f
+            }
+          }
+          preparando = null
+          baixado
+        }
+        Mandar.compartilhar(ctx, f, a.mime, a.nome)
+      } catch (e: Throwable) {
+        preparando = null
+        avisos.showSnackbar(e.message ?: "nao consegui preparar o arquivo")
+      }
+    }
+  }
+
+  preparando?.let { nome ->
+    AlertDialog(
+      onDismissRequest = { },
+      title = { Text("Preparando para enviar") },
+      text = {
+        Column {
+          Text(nome)
+          Spacer(Modifier.height(12.dp))
+          LinearProgressIndicator(
+            progress = { quantoPreparado },
+            modifier = Modifier.fillMaxWidth(),
+          )
+          Spacer(Modifier.height(8.dp))
+          Text(
+            "trazendo do Telegram... ${(quantoPreparado * 100).toInt()}%",
+            style = MaterialTheme.typography.bodySmall,
+          )
+        }
+      },
+      confirmButton = {},
+    )
+  }
+
   // Ver um arquivo toma a tela inteira.
   vendo?.let { alvo ->
     BackHandler { vendo = null }
-    Visor(alvo) { vendo = null }
+    Visor(alvo, mandar = { mandarPara(alvo) }) { vendo = null }
     return
   }
 
@@ -629,6 +704,10 @@ private fun Lista() {
               )
             },
             trailingContent = {
+              Row {
+              IconButton(enabled = inteiro, onClick = { mandarPara(a) }) {
+                Icon(Icons.Filled.Share, "Compartilhar")
+              }
               IconButton(onClick = {
                 escopo.launch {
                   try {
@@ -640,6 +719,7 @@ private fun Lista() {
                   }
                 }
               }) { Icon(Icons.Filled.DeleteOutline, "Apagar") }
+              }
             },
             modifier = Modifier.clickable(enabled = inteiro) { vendo = a },
           )
