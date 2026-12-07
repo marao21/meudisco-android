@@ -352,6 +352,7 @@ class Disco(private val ctx: Context) {
     }
     File(cacheLeitura(), "${a.id}-${a.nome}").delete()
     File(pastaOffline(), "${a.id}-${a.nome}").delete()
+    File(pastaCapas(), "$id.jpg").delete()
     indice.apagar(id)
   }
 
@@ -642,6 +643,61 @@ class Disco(private val ctx: Context) {
    * O id que o TDLib da para a parte [parte] do arquivo. E por ele que o
    * player pede pedaco por pedaco, sem baixar o arquivo inteiro antes.
    */
+  /**
+   * A previa de um arquivo: a miniatura que o proprio Telegram ja guarda
+   * junto da mensagem. Sao poucos kB, entao da para mostrar na lista sem
+   * baixar o arquivo. Fica no cache do aparelho: da segunda vez em diante
+   * aparece na hora, ate sem internet.
+   */
+  suspend fun capa(id: String): File? {
+    val pronta = File(pastaCapas(), "$id.jpg")
+    if (pronta.exists() && pronta.length() > 0L) return pronta
+
+    val a = indice.pegar(id) ?: return null
+    if (a.tipo != Tipo.VIDEO && a.tipo != Tipo.IMAGEM) return null
+    val p = indice.partes(id).firstOrNull { it.indice == 0 } ?: return null
+
+    val msg = runCatching {
+      Td.pedir(TdApi.GetMessage().apply { chatId = Td.discoChatId(); messageId = p.msgId })
+    }.getOrNull() ?: return null
+
+    val miniatura: TdApi.File? = when (val c = msg.content) {
+      is TdApi.MessageDocument -> c.document.thumbnail?.file
+      is TdApi.MessageVideo -> c.video.thumbnail?.file
+      is TdApi.MessagePhoto -> c.photo.sizes.minByOrNull { it.photo.size }?.photo
+      else -> null
+    }
+    if (miniatura != null) {
+      val caminho = runCatching { baixarDeVez(miniatura.id) {} }.getOrNull()
+      if (caminho != null) {
+        val deu = runCatching {
+          pronta.parentFile?.mkdirs()
+          File(caminho).copyTo(pronta, overwrite = true)
+        }.isSuccess
+        if (deu) return pronta
+      }
+    }
+
+    // Sem miniatura propria: o Telegram ainda manda um borrao de poucos
+    // bytes junto da mensagem. Melhor um borrao do que so o icone.
+    val borrao: ByteArray? = when (val c = msg.content) {
+      is TdApi.MessageDocument -> c.document.minithumbnail?.data
+      is TdApi.MessageVideo -> c.video.minithumbnail?.data
+      is TdApi.MessagePhoto -> c.photo.minithumbnail?.data
+      else -> null
+    }
+    if (borrao != null && borrao.isNotEmpty()) {
+      val deu = runCatching {
+        pronta.parentFile?.mkdirs()
+        pronta.writeBytes(borrao)
+      }.isSuccess
+      if (deu) return pronta
+    }
+    return null
+  }
+
+  private fun pastaCapas(): File = File(ctx.cacheDir, "capas").apply { mkdirs() }
+
   suspend fun fileIdDaParte(id: String, parte: Int = 0): Int {
     val p = indice.partes(id).firstOrNull { it.indice == parte }
       ?: throw IllegalStateException("parte $parte nao esta no indice")

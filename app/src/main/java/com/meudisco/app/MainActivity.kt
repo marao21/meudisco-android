@@ -13,6 +13,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,7 +24,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -32,7 +35,9 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import coil.compose.AsyncImage
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
@@ -873,17 +878,7 @@ private fun Lista() {
               val noAparelho = if (a.fixado) " - no aparelho" else ""
               Text(Tamanho.humano(a.tamanho) + partes + falta + comLink + noAparelho)
             },
-            leadingContent = {
-              Icon(
-                when (a.tipo) {
-                  Tipo.VIDEO -> Icons.Filled.PlayCircleOutline
-                  Tipo.IMAGEM -> Icons.Filled.Image
-                  Tipo.AUDIO -> Icons.Filled.MusicNote
-                  Tipo.OUTRO -> Icons.Filled.InsertDriveFile
-                },
-                null,
-              )
-            },
+            leadingContent = { Capa(disco, a) },
             trailingContent = {
               var menu by remember { mutableStateOf(false) }
               Row {
@@ -1008,3 +1003,52 @@ private fun nomeCurto(uri: Uri): String =
 
 @Composable
 private fun LocalContextCompat() = androidx.compose.ui.platform.LocalContext.current
+
+/**
+ * A previa do arquivo na lista: a miniatura que veio do Telegram, quando
+ * existe. Enquanto ela nao chega, e quando nao ha nenhuma, fica o icone
+ * do tipo do arquivo, como antes.
+ */
+@Composable
+private fun Capa(disco: Disco, a: Guardado) {
+  val lado = 44.dp
+  val temPrevia = a.tipo == Tipo.VIDEO || a.tipo == Tipo.IMAGEM
+
+  val capa by produceState<File?>(null, a.id, temPrevia) {
+    value =
+      if (!temPrevia) null
+      else withContext(Dispatchers.IO) { runCatching { disco.capa(a.id) }.getOrNull() }
+  }
+
+  val pronta = capa
+  if (pronta == null) {
+    Icon(
+      when (a.tipo) {
+        Tipo.VIDEO -> Icons.Filled.PlayCircleOutline
+        Tipo.IMAGEM -> Icons.Filled.Image
+        Tipo.AUDIO -> Icons.Filled.MusicNote
+        Tipo.OUTRO -> Icons.Filled.InsertDriveFile
+      },
+      null,
+      Modifier.size(lado),
+    )
+    return
+  }
+
+  Box(Modifier.size(lado), contentAlignment = Alignment.Center) {
+    AsyncImage(
+      model = pronta,
+      contentDescription = null,
+      contentScale = ContentScale.Crop,
+      modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),
+    )
+    if (a.tipo == Tipo.VIDEO) {
+      Icon(
+        Icons.Filled.PlayCircleOutline,
+        null,
+        Modifier.size(22.dp),
+        tint = androidx.compose.ui.graphics.Color.White,
+      )
+    }
+  }
+}
