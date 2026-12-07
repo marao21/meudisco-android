@@ -1,0 +1,3 @@
+<resources>
+  <style name="Theme.MeuDisco" parent="android:Theme.Material.NoActionBar" />
+</resources>

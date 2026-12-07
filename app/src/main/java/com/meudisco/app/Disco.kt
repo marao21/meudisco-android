@@ -1,0 +1,323 @@
+package com.meudisco.app
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import org.drinkless.tdlib.TdApi
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.util.UUID
+
+/**
+ * O disco: por cima do Telegram, arquivos entram e saem.
+ *
+ * Cada arquivo e uma ou mais mensagens nas Mensagens Salvas. A legenda de
+ * cada mensagem leva a ficha do arquivo, entao o disco se reconstroi sozinho
+ * depois de reinstalar o app.
+ */
+class Disco(private val ctx: Context) {
+
+  val indice = Indice(ctx)
+
+  companion object {
+    /** Marca que separa nossas mensagens das outras no chat. */
+    const val MARCA = "#meudisco"
+
+    /**
+     * Tamanho de cada parte. O Telegram aceita 2 GB por mensagem (4 GB com
+     * Premium), mas a parte e copiada para o cache antes de subir: pedaco
+     * menor pede menos espaco livre no celular.
+     */
+    const val PEDACO = 512L * 1024 * 1024
+
+    private const val ESPERA_ENVIO_MS = 6L * 60 * 60 * 1000
+  }
+
+  // ---- ficha na legenda ----
+
+  private fun ficha(a: Guardado, parte: Int): String {
+    val j = JSONObject().apply {
+      put("v", 1)
+      put("id", a.id)
+      put("n", a.nome)
+      put("t", a.tamanho)
+      put("m", a.mime)
+      put("p", parte)
+      put("de", a.partes)
+    }
+    return "$MARCA\n$j"
+  }
+
+  private fun lerFicha(legenda: String?): Pair<Guardado, Int>? {
+    if (legenda == null || !legenda.startsWith(MARCA)) return null
+    val corpo = legenda.removePrefix(MARCA).trim()
+    return try {
+      val j = JSONObject(corpo)
+      val a = Guardado(
+        id = j.getString("id"),
+        nome = j.getString("n"),
+        tamanho = j.getLong("t"),
+        mime = j.optString("m", "application/octet-stream"),
+        partes = j.getInt("de"),
+        criado = 0,
+      )
+      a to j.getInt("p")
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  // ---- enviar ----
+
+  data class Passo(val feito: Long, val total: Long, val parte: Int, val partes: Int)
+
+  /**
+   * Sobe um arquivo escolhido pelo seletor do Android. Devolve o id no indice.
+   * O [andamento] e chamado conforme os bytes sobem.
+   */
+  suspend fun enviar(uri: Uri, andamento: (Passo) -> Unit = {}): String {
+    val chat = Td.discoChatId()
+    val nome = nomeDe(uri)
+    val tamanho = tamanhoDe(uri)
+    val mime = ctx.contentResolver.getType(uri) ?: "application/octet-stream"
+
+    val partes = if (tamanho <= 0) 1 else ((tamanho + PEDACO - 1) / PEDACO).toInt().coerceAtLeast(1)
+    val a = Guardado(
+      id = UUID.randomUUID().toString(),
+      nome = nome,
+      tamanho = tamanho,
+      mime = mime,
+      partes = partes,
+      criado = System.currentTimeMillis(),
+    )
+    indice.guardar(a)
+
+    var subiu = 0L
+    ctx.contentResolver.openInputStream(uri)?.use { entrada ->
+      for (p in 0 until partes) {
+        val pedaco = recortar(entrada, nome, p, PEDACO)
+        try {
+          val msg = subirUm(chat, pedaco, a, p) { bytesDoPedaco ->
+            andamento(Passo(subiu + bytesDoPedaco, tamanho, p + 1, partes))
+          }
+          indice.guardarParte(Parte(a.id, p, msg.id, pedaco.length()))
+          subiu += pedaco.length()
+          andamento(Passo(subiu, tamanho, p + 1, partes))
+        } finally {
+          pedaco.delete()
+        }
+      }
+    } ?: throw IllegalStateException("nao consegui abrir $uri")
+
+    return a.id
+  }
+
+  /** Copia PEDACO bytes do stream para um arquivo de cache. */
+  private fun recortar(entrada: InputStream, nome: String, parte: Int, quanto: Long): File {
+    val fora = File(cacheEnvio(), "$parte-${seguro(nome)}")
+    fora.parentFile?.mkdirs()
+    FileOutputStream(fora).use { saida ->
+      val buf = ByteArray(1 shl 16)
+      var resta = quanto
+      while (resta > 0) {
+        val quer = minOf(buf.size.toLong(), resta).toInt()
+        val lido = entrada.read(buf, 0, quer)
+        if (lido <= 0) break
+        saida.write(buf, 0, lido)
+        resta -= lido
+      }
+    }
+    return fora
+  }
+
+  private suspend fun subirUm(
+    chat: Long,
+    arquivo: File,
+    a: Guardado,
+    parte: Int,
+    andamento: (Long) -> Unit,
+  ): TdApi.Message {
+    val conteudo = TdApi.InputMessageDocument().apply {
+      document = TdApi.InputFileLocal().apply { path = arquivo.absolutePath }
+      disableContentTypeDetection = true
+      caption = TdApi.FormattedText().apply {
+        text = ficha(a, parte)
+        entities = emptyArray()
+      }
+    }
+    val pedido = TdApi.SendMessage().apply {
+      chatId = chat
+      inputMessageContent = conteudo
+      options = TdApi.MessageSendOptions().apply { disableNotification = true }
+    }
+
+    val provisoria = Td.pedir(pedido)
+    val fileId = (provisoria.content as? TdApi.MessageDocument)?.document?.document?.id
+
+    // O envio e assincrono: a mensagem so ganha id definitivo no fim.
+    val pronta = withTimeoutOrNull(ESPERA_ENVIO_MS) {
+      var resposta: TdApi.Message? = null
+      Td.avisos.filterIsInstance<TdApi.Object>().first { aviso ->
+        when (aviso) {
+          is TdApi.UpdateFile -> {
+            if (fileId != null && aviso.file.id == fileId) {
+              andamento(aviso.file.remote?.uploadedSize ?: 0L)
+            }
+            false
+          }
+          is TdApi.UpdateMessageSendSucceeded -> {
+            if (aviso.oldMessageId == provisoria.id) { resposta = aviso.message; true } else false
+          }
+          is TdApi.UpdateMessageSendFailed -> {
+            if (aviso.oldMessageId == provisoria.id)
+              throw ErroTd(aviso.error?.code ?: 0, aviso.error?.message ?: "o envio falhou")
+            else false
+          }
+          else -> false
+        }
+      }
+      resposta
+    }
+    return pronta ?: throw ErroTd(0, "o envio de ${arquivo.name} nao terminou")
+  }
+
+  // ---- baixar ----
+
+  /**
+   * Junta todas as partes num arquivo unico no cache e devolve ele.
+   * Se ja estiver pronto do download anterior, devolve na hora.
+   */
+  suspend fun baixar(id: String, andamento: (Passo) -> Unit = {}): File {
+    val a = indice.pegar(id) ?: throw IllegalArgumentException("arquivo $id nao esta no indice")
+    val destino = File(cacheLeitura(), "${a.id}-${a.nome}")
+    destino.parentFile?.mkdirs()
+    if (destino.exists() && destino.length() == a.tamanho && a.tamanho > 0) return destino
+
+    val partes = indice.partes(a.id)
+    if (partes.size != a.partes) throw IllegalStateException("faltam partes de ${a.nome}")
+
+    val chat = Td.discoChatId()
+    var feito = 0L
+    FileOutputStream(destino).use { saida ->
+      for (p in partes) {
+        val msg = Td.pedir(TdApi.GetMessage().apply { chatId = chat; messageId = p.msgId })
+        val doc = (msg.content as? TdApi.MessageDocument)?.document
+          ?: throw IllegalStateException("a parte ${p.indice} de ${a.nome} nao e mais um arquivo")
+
+        val baixado = baixarDeVez(doc.document.id) { bytes ->
+          andamento(Passo(feito + bytes, a.tamanho, p.indice + 1, a.partes))
+        }
+        File(baixado).inputStream().use { it.copyTo(saida) }
+        feito += p.tamanho
+        andamento(Passo(feito, a.tamanho, p.indice + 1, a.partes))
+      }
+    }
+    return destino
+  }
+
+  private suspend fun baixarDeVez(fileId: Int, andamento: (Long) -> Unit): String {
+    val f = Td.pedir(
+      TdApi.DownloadFile().apply {
+        this.fileId = fileId
+        priority = 32
+        offset = 0
+        limit = 0
+        synchronous = true
+      }
+    )
+    andamento(f.size)
+    return f.local?.path ?: throw IllegalStateException("o TDLib nao deu o caminho do arquivo")
+  }
+
+  // ---- varrer o Telegram ----
+
+  /**
+   * Reconstroi o indice lendo as legendas das nossas mensagens. E isto que
+   * faz o disco aparecer inteiro depois de reinstalar o app ou trocar de
+   * aparelho.
+   */
+  suspend fun sincronizar(): Int {
+    val chat = Td.discoChatId()
+    indice.limpar()
+
+    val fichas = HashMap<String, Guardado>()
+    var de = 0L
+    var achados = 0
+    while (true) {
+      val lote = Td.pedir(
+        TdApi.SearchChatMessages().apply {
+          chatId = chat
+          query = MARCA
+          fromMessageId = de
+          offset = 0
+          limit = 100
+          filter = TdApi.SearchMessagesFilterDocument()
+        }
+      )
+      if (lote.messages.isEmpty()) break
+
+      for (m in lote.messages) {
+        val doc = (m.content as? TdApi.MessageDocument) ?: continue
+        val (a, parte) = lerFicha(doc.caption?.text) ?: continue
+        val antes = fichas[a.id]
+        if (antes == null) {
+          val comData = a.copy(criado = m.date * 1000L)
+          fichas[a.id] = comData
+          indice.guardar(comData)
+        }
+        indice.guardarParte(Parte(a.id, parte, m.id, doc.document.document.size))
+        achados++
+      }
+
+      if (lote.nextFromMessageId == 0L) break
+      de = lote.nextFromMessageId
+    }
+    return achados
+  }
+
+  // ---- apagar ----
+
+  suspend fun apagar(id: String) {
+    val a = indice.pegar(id) ?: return
+    val chat = Td.discoChatId()
+    val ids = indice.partes(id).map { it.msgId }.toLongArray()
+    if (ids.isNotEmpty()) {
+      Td.pedir(TdApi.DeleteMessages().apply { chatId = chat; messageIds = ids; revoke = true })
+    }
+    File(cacheLeitura(), "${a.id}-${a.nome}").delete()
+    indice.apagar(id)
+  }
+
+  // ---- utilidades ----
+
+  fun cacheEnvio(): File = File(ctx.cacheDir, "subindo").apply { mkdirs() }
+  fun cacheLeitura(): File = File(ctx.cacheDir, "lendo").apply { mkdirs() }
+
+  /** Nome que pode virar arquivo no cache sem brigar com o sistema. */
+  private fun seguro(nome: String): String =
+    nome.replace(Regex("""[^A-Za-z0-9._-]"""), "_").take(80).ifEmpty { "arquivo" }
+
+  private fun nomeDe(uri: Uri): String {
+    ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
+      val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+      if (i >= 0 && c.moveToFirst()) {
+        val n = c.getString(i)
+        if (!n.isNullOrBlank()) return n
+      }
+    }
+    return uri.lastPathSegment?.substringAfterLast('/') ?: "arquivo"
+  }
+
+  private fun tamanhoDe(uri: Uri): Long {
+    ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
+      val i = c.getColumnIndex(OpenableColumns.SIZE)
+      if (i >= 0 && c.moveToFirst() && !c.isNull(i)) return c.getLong(i)
+    }
+    return ctx.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: 0L
+  }
+}
