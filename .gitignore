@@ -10,3 +10,8 @@ build/
 local.properties
 /.kotlin
 *.apk
+
+# Electron
+pc/node_modules/
+pc/dist/
+pc/credenciais.json

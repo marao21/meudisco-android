@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline'">
+<title>CloudBox</title>
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+
+<div id="entrada" class="tela-cheia oculto">
+  <div class="cartao-entrada">
+    <div class="marca"><span class="nuvem">☁</span><b>Cloud</b><span class="azul">Box</span></div>
+    <p class="fraco">Seus arquivos sem limite, na sua conta do Telegram.</p>
+
+    <div class="abas">
+      <button class="aba ativa" data-aba="telefone">Telefone</button>
+      <button class="aba" data-aba="qr">QR Code</button>
+    </div>
+
+    <div id="painel-telefone">
+      <input id="campo-telefone" placeholder="+55 11 90000-0000">
+      <button id="btn-telefone" class="principal">Enviar codigo</button>
+      <div id="passo-codigo" class="oculto">
+        <input id="campo-codigo" placeholder="codigo que chegou no Telegram">
+        <button id="btn-codigo" class="principal">Entrar</button>
+      </div>
+      <div id="passo-senha" class="oculto">
+        <input id="campo-senha" type="password" placeholder="sua senha de duas etapas">
+        <button id="btn-senha" class="principal">Entrar</button>
+      </div>
+    </div>
+
+    <div id="painel-qr" class="oculto">
+      <img id="qr" alt="">
+      <p class="fraco">No celular: Telegram → Ajustes → Aparelhos → Conectar aparelho.</p>
+    </div>
+
+    <p id="recado-entrada" class="erro"></p>
+  </div>
+</div>
+
+<div id="principal" class="oculto">
+  <aside>
+    <div class="marca pequena"><span class="nuvem">☁</span><b>Cloud</b><span class="azul">Box</span></div>
+    <nav>
+      <button class="item ativa" data-tela="inicio">Inicio</button>
+      <button class="item" data-tela="arquivos">Arquivos</button>
+      <button class="item" data-tela="fotos">Fotos</button>
+      <button class="item" data-tela="links">Links</button>
+      <button class="item" data-tela="perfil">Perfil</button>
+    </nav>
+    <button id="btn-guardar" class="principal largo">+ Guardar arquivo</button>
+    <div id="tarefa" class="tarefa oculto"></div>
+  </aside>
+
+  <main>
+    <header>
+      <input id="busca" placeholder="Pesquisar arquivos...">
+      <button id="btn-reler" class="secundario">Reler o disco</button>
+    </header>
+    <div id="conteudo"></div>
+  </main>
+</div>
+
+<div id="visor" class="tela-cheia oculto">
+  <button id="fechar-visor" class="fechar">✕</button>
+  <div id="palco"></div>
+</div>
+
+<div id="solta" class="oculto">Solte para guardar no CloudBox</div>
+
+<script src="../node_modules/qrcode/build/qrcode.min.js"></script>
+<script src="tela.js"></script>
+</body>
+</html>

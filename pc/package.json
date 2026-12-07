@@ -1,0 +1,59 @@
+{
+  "name": "cloudbox",
+  "productName": "CloudBox",
+  "version": "1.0.0",
+  "description": "Seu disco sem fim, na sua conta do Telegram",
+  "main": "principal.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable"
+  },
+  "author": "CloudBox",
+  "license": "MIT",
+  "dependencies": {
+    "prebuilt-tdlib": "^0.1008071.0",
+    "qrcode": "^1.5.4",
+    "tdl": "^8.1.0"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.cloudbox.pc",
+    "productName": "CloudBox",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "principal.js",
+      "ponte.js",
+      "disco.js",
+      "vitrine.js",
+      "credenciais.json",
+      "tela/**/*",
+      "node_modules/**/*"
+    ],
+    "asarUnpack": [
+      "node_modules/tdl/**",
+      "node_modules/@prebuilt-tdlib/**",
+      "node_modules/prebuilt-tdlib/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "portable": {
+      "artifactName": "CloudBox-${version}-portatil.exe"
+    },
+    "compression": "maximum"
+  }
+}
