@@ -31,9 +31,14 @@ class DiscoProvider : DocumentsProvider() {
       add(Root.COLUMN_ROOT_ID, RAIZ)
       add(Root.COLUMN_DOCUMENT_ID, RAIZ)
       add(Root.COLUMN_TITLE, "Meu Disco")
-      add(Root.COLUMN_SUMMARY, "arquivos guardados no Telegram")
+      val usado = disco.indice.lista().sumOf { it.tamanho }
+      add(Root.COLUMN_SUMMARY, "Telegram - ${Tamanho.humano(usado)} guardados")
       add(Root.COLUMN_ICON, android.R.drawable.ic_menu_save)
       add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_SEARCH or Root.FLAG_SUPPORTS_IS_CHILD)
+      // O Telegram nao da teto de espaco. O numero aqui e so para o
+      // gerenciador de arquivos ter o que mostrar, como o TeleDisco do PC faz.
+      add(Root.COLUMN_CAPACITY_BYTES, TETO)
+      add(Root.COLUMN_AVAILABLE_BYTES, (TETO - usado).coerceAtLeast(0))
     }
     return c
   }
@@ -139,9 +144,13 @@ class DiscoProvider : DocumentsProvider() {
     const val RAIZ = "disco"
     private const val PASTA = "pasta:"
 
+    /** 1 PB: o Telegram nao poe teto, entao este numero e so enfeite. */
+    private const val TETO = 1_125_899_906_842_624L
+
     private val COLUNAS_RAIZ = arrayOf(
       Root.COLUMN_ROOT_ID, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_TITLE,
       Root.COLUMN_SUMMARY, Root.COLUMN_ICON, Root.COLUMN_FLAGS,
+      Root.COLUMN_CAPACITY_BYTES, Root.COLUMN_AVAILABLE_BYTES,
     )
 
     private val COLUNAS_DOC = arrayOf(
