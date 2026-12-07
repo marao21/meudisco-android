@@ -29,9 +29,9 @@ object LinkDireto {
   fun de(linkDoPost: String, quero: Quero = Quero.VIDEO): String? {
     val html = baixarPagina(semParametros(linkDoPost) + "?embed=1") ?: return null
 
-    // O post avisa quando o Telegram nao vai servir o arquivo. Nesse caso
-    // o unico endereco na pagina e o do borrao: nao serve para nada.
-    if ("message_media_not_supported" in html) return null
+    // Nao da para olhar o aviso "media not supported" da pagina: ele vem
+    // tambem em post que funciona, como texto reserva dentro do <video>.
+    // O que separa um do outro e haver ou nao um <video src>.
 
     val achado = when (quero) {
       Quero.VIDEO -> doVideo(html)
