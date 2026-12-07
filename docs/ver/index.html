@@ -52,15 +52,24 @@
   var ehImagem = dados.t === 'i';
   var m = document.createElement(ehImagem ? 'img' : 'video');
   m.src = dados.u;
-  if (!ehImagem) { m.controls = true; m.autoplay = true; m.playsInline = true; }
+  if (!ehImagem) {
+    m.controls = true;
+    m.autoplay = true;
+    m.playsInline = true;
+    m.preload = 'auto';
+  }
   // Se o endereco do arquivo tiver vencido, o Telegram ainda serve o post.
   m.onerror = telegram;
   m.onload = function () { aviso.remove(); };
   m.oncanplay = function () { if (aviso.parentNode) aviso.remove(); };
   document.body.appendChild(m);
+  // So desiste se nada tiver chegado: internet lenta nao e erro.
+  var andou = false;
+  m.addEventListener('loadedmetadata', function () { andou = true; });
+  m.addEventListener('progress', function () { andou = true; });
   setTimeout(function () {
-    if (!ehImagem && m.readyState === 0) telegram();
-  }, 8000);
+    if (!ehImagem && !andou && m.readyState === 0) telegram();
+  }, 20000);
 })();
 </script>
 </body>

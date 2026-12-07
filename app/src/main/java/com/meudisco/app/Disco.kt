@@ -463,7 +463,12 @@ class Disco(private val ctx: Context) {
       repeat(4) { volta ->
         if (achado == null) {
           if (volta > 0) kotlinx.coroutines.delay(1500)
-          achado = withContext(Dispatchers.IO) { LinkDireto.de(post) }
+          achado = withContext(Dispatchers.IO) {
+            LinkDireto.de(
+              post,
+              if (a.tipo == Tipo.IMAGEM) LinkDireto.Quero.FOTO else LinkDireto.Quero.VIDEO,
+            )
+          }
         }
       }
       return post to achado
