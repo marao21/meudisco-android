@@ -30,6 +30,9 @@ class Disco(private val ctx: Context) {
     /** Marca que separa nossas mensagens das outras no chat. */
     const val MARCA = "#meudisco"
 
+    /** A pagina que mostra o arquivo no navegador de quem recebe o link. */
+    const val PAGINA = "https://marao21.github.io/meudisco-android/ver/"
+
     /**
      * Tamanho de cada parte. O Telegram aceita 2 GB por mensagem (4 GB com
      * Premium), mas a parte e copiada para o cache antes de subir: pedaco
@@ -436,7 +439,7 @@ class Disco(private val ctx: Context) {
     val a = indice.pegar(id) ?: throw IllegalArgumentException("arquivo nao esta no indice")
 
     indice.link(id)?.let { (_, url) ->
-      val ehDireto = "telesco.pe" in url
+      val ehDireto = PAGINA in url
       val mereceDireto = a.tipo == Tipo.VIDEO || a.tipo == Tipo.IMAGEM
       // Link antigo, de quando a copia ia como documento: refazer para
       // virar endereco direto do arquivo.
@@ -469,7 +472,26 @@ class Disco(private val ctx: Context) {
         direto = withContext(Dispatchers.IO) { LinkDireto.de(doPost) }
       }
     }
-    val url = direto ?: doPost
+    // O arquivo do Telegram vem com uma regra que impede o navegador de
+    // toca-lo quando a pessoa abre o endereco dele direto na barra. Dentro
+    // de uma pagina ele toca. Entao o link aponta para uma pagina nossa,
+    // que recebe o endereco do arquivo depois do # e mostra o video ou a
+    // imagem em tela cheia. Se o endereco do arquivo vencer, a pagina cai
+    // sozinha no tocador do proprio Telegram, que nunca vence.
+    val post = doPost.substringAfter("t.me/").substringBefore("?")
+    val url =
+      if (a.tipo != Tipo.VIDEO && a.tipo != Tipo.IMAGEM) doPost
+      else buildString {
+        append(PAGINA)
+        append('#')
+        append(post)
+        direto?.let {
+          append("&u=")
+          append(java.net.URLEncoder.encode(it, "UTF-8"))
+          append("&t=")
+          append(if (a.tipo == Tipo.IMAGEM) "i" else "v")
+        }
+      }
 
     indice.guardarLink(id, firme, url)
     return url
