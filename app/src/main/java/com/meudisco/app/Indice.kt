@@ -54,7 +54,7 @@ data class Pasta(val caminho: String, val criado: Long) {
  * legenda, com o caminho da pasta dentro); isto aqui e so o atalho para nao
  * varrer o chat toda vez.
  */
-class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 2) {
+class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 3) {
 
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
@@ -89,14 +89,32 @@ class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 2) {
       )
       """.trimIndent()
     )
+    criarTabelaLink(db)
+  }
+
+  private fun criarTabelaLink(db: SQLiteDatabase) {
+    db.execSQL(
+      """
+      CREATE TABLE IF NOT EXISTS link(
+        arquivo TEXT PRIMARY KEY,
+        msg INTEGER NOT NULL,
+        url TEXT NOT NULL
+      )
+      """.trimIndent()
+    )
   }
 
   override fun onUpgrade(db: SQLiteDatabase, antes: Int, agora: Int) {
-    // O catalogo e so atalho: refazer do zero e "Reler o disco" reconstroi.
-    db.execSQL("DROP TABLE IF EXISTS arquivo")
-    db.execSQL("DROP TABLE IF EXISTS parte")
-    db.execSQL("DROP TABLE IF EXISTS pasta")
-    onCreate(db)
+    if (antes < 2) {
+      // O catalogo e so atalho: refazer do zero e "Reler o disco" reconstroi.
+      db.execSQL("DROP TABLE IF EXISTS arquivo")
+      db.execSQL("DROP TABLE IF EXISTS parte")
+      db.execSQL("DROP TABLE IF EXISTS pasta")
+      onCreate(db)
+      return
+    }
+    // Os links nao se reconstroem sozinhos: a tabela entra sem derrubar nada.
+    if (antes < 3) criarTabelaLink(db)
   }
 
   // ---- arquivos ----
@@ -235,11 +253,32 @@ class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 2) {
     if (destino.isNotEmpty()) criarPasta(destino)
   }
 
+  // ---- links publicos ----
+
+  fun guardarLink(arquivo: String, msgId: Long, url: String) {
+    writableDatabase.insertWithOnConflict(
+      "link", null,
+      ContentValues().apply { put("arquivo", arquivo); put("msg", msgId); put("url", url) },
+      SQLiteDatabase.CONFLICT_REPLACE,
+    )
+  }
+
+  /** O link publico do arquivo, se ele tiver um. */
+  fun link(arquivo: String): Pair<Long, String>? =
+    readableDatabase.rawQuery(
+      "SELECT msg,url FROM link WHERE arquivo=?", arrayOf(arquivo)
+    ).use { c -> if (c.moveToNext()) c.getLong(0) to c.getString(1) else null }
+
+  fun apagarLink(arquivo: String) {
+    writableDatabase.delete("link", "arquivo=?", arrayOf(arquivo))
+  }
+
   fun limpar() {
     writableDatabase.run {
       delete("parte", null, null)
       delete("arquivo", null, null)
       delete("pasta", null, null)
+      // "link" fica: ele nao se reconstroi varrendo o chat.
     }
   }
 }

@@ -288,6 +288,7 @@ class Disco(private val ctx: Context) {
 
   suspend fun apagar(id: String) {
     val a = indice.pegar(id) ?: return
+    tirarLink(id)
     val chat = Td.discoChatId()
     val ids = indice.partes(id).map { it.msgId }.toLongArray()
     if (ids.isNotEmpty()) {
@@ -295,6 +296,117 @@ class Disco(private val ctx: Context) {
     }
     File(cacheLeitura(), "${a.id}-${a.nome}").delete()
     indice.apagar(id)
+  }
+
+  // ---- link publico ----
+
+  /**
+   * Cria (ou reusa) o canal publico que serve de vitrine. So vai para la o
+   * que voce mandar virar link; o disco continua nas Mensagens Salvas.
+   */
+  suspend fun garantirVitrine(usuarioEscolhido: String): Long {
+    val jaTem = Vitrine.chatId(ctx)
+    if (jaTem != 0L && Vitrine.usuario(ctx).isNotEmpty()) return jaTem
+
+    val usuario = usuarioEscolhido.trim().removePrefix("@")
+    require(usuario.length >= 5) { "o nome de usuario precisa de pelo menos 5 letras" }
+
+    val chat = Td.pedir(
+      TdApi.CreateNewSupergroupChat().apply {
+        title = "Meu Disco"
+        isChannel = true
+        description = "Arquivos que eu compartilhei por link"
+      }
+    )
+    val supergrupo = (chat.type as? TdApi.ChatTypeSupergroup)?.supergroupId
+      ?: throw IllegalStateException("o Telegram nao devolveu um canal")
+
+    Td.pedir(
+      TdApi.SetSupergroupUsername().apply {
+        supergroupId = supergrupo
+        username = usuario
+      }
+    )
+    Vitrine.guardar(ctx, chat.id, usuario)
+    return chat.id
+  }
+
+  /**
+   * Devolve um endereco que abre em qualquer navegador. Uma copia do arquivo
+   * vai para o canal publico; o link aponta para ela.
+   */
+  suspend fun criarLink(id: String, usuarioSeNaoTiver: String = ""): String {
+    val a = indice.pegar(id) ?: throw IllegalArgumentException("arquivo nao esta no indice")
+    indice.link(id)?.let { return it.second }
+
+    if (a.partes > 1) throw IllegalStateException(
+      "${a.nome} foi fatiado em ${a.partes} partes; link so para arquivo que coube " +
+        "em uma mensagem (ate ${Tamanho.humano(PEDACO)})"
+    )
+
+    val vitrine = garantirVitrine(usuarioSeNaoTiver)
+    val origem = Td.discoChatId()
+    val parte = indice.partes(id).first()
+
+    val mandadas = Td.pedir(
+      TdApi.ForwardMessages().apply {
+        chatId = vitrine
+        fromChatId = origem
+        messageIds = longArrayOf(parte.msgId)
+        sendCopy = true
+        removeCaption = true
+        options = TdApi.MessageSendOptions().apply { disableNotification = true }
+      }
+    )
+    val nova = mandadas.messages?.firstOrNull()
+      ?: throw IllegalStateException("o Telegram nao copiou o arquivo para o canal")
+
+    // A copia tambem sobe de forma assincrona: esperar o id definitivo.
+    val firme = esperarFirmar(nova)
+    val link = Td.pedir(
+      TdApi.GetMessageLink().apply { chatId = vitrine; messageId = firme }
+    )
+    indice.guardarLink(id, firme, link.link)
+    return link.link
+  }
+
+  private suspend fun esperarFirmar(m: TdApi.Message): Long {
+    if (m.sendingState == null) return m.id
+    val pronto = withTimeoutOrNull(60_000L) {
+      var fim = 0L
+      Td.avisos.first { aviso ->
+        when (aviso) {
+          is TdApi.UpdateMessageSendSucceeded ->
+            if (aviso.oldMessageId == m.id) { fim = aviso.message.id; true } else false
+          is TdApi.UpdateMessageSendFailed ->
+            if (aviso.oldMessageId == m.id)
+              throw ErroTd(aviso.error?.code ?: 0, aviso.error?.message ?: "a copia falhou")
+            else false
+          else -> false
+        }
+      }
+      fim
+    }
+    return pronto ?: m.id
+  }
+
+  /** Tira o arquivo do canal publico: o link para de funcionar. */
+  suspend fun tirarLink(id: String) {
+    val guardado = indice.link(id) ?: return
+    val vitrine = Vitrine.chatId(ctx)
+    if (vitrine != 0L) {
+      try {
+        Td.pedir(
+          TdApi.DeleteMessages().apply {
+            chatId = vitrine
+            messageIds = longArrayOf(guardado.first)
+            revoke = true
+          }
+        )
+      } catch (_: Throwable) {
+      }
+    }
+    indice.apagarLink(id)
   }
 
   /**

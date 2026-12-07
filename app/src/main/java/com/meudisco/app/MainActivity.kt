@@ -387,6 +387,10 @@ private fun Lista() {
   var apagandoPasta by remember { mutableStateOf<Pasta?>(null) }
   var preparando by remember { mutableStateOf<String?>(null) }
   var movendo by remember { mutableStateOf<Guardado?>(null) }
+  var pedindoCanal by remember { mutableStateOf<Guardado?>(null) }
+  var fazendoLink by remember { mutableStateOf<String?>(null) }
+  var linkPronto by remember { mutableStateOf<Pair<String, String>?>(null) }
+  val area = androidx.compose.ui.platform.LocalClipboardManager.current
   var quantoPreparado by remember { mutableStateOf(0f) }
 
   val andando by Fila.andando.collectAsStateWithLifecycle()
@@ -489,6 +493,126 @@ private fun Lista() {
         }
       },
       confirmButton = {},
+    )
+  }
+
+  fun gerarLink(a: Guardado, usuario: String) {
+    escopo.launch {
+      fazendoLink = a.nome
+      try {
+        val url = withContext(Dispatchers.IO) { disco.criarLink(a.id, usuario) }
+        fazendoLink = null
+        linkPronto = a.nome to url
+        recarregar()
+      } catch (e: Throwable) {
+        fazendoLink = null
+        avisos.showSnackbar(e.message ?: "nao consegui criar o link")
+      }
+    }
+  }
+
+  pedindoCanal?.let { alvo ->
+    var usuario by remember { mutableStateOf("") }
+    AlertDialog(
+      onDismissRequest = { pedindoCanal = null },
+      title = { Text("Criar o canal de links") },
+      text = {
+        Column {
+          Text(
+            "Para ter link que abre no navegador, o app cria um canal publico " +
+              "no seu Telegram. So vai para la o que voce mandar virar link — o " +
+              "resto do disco continua privado, nas Mensagens Salvas.",
+            style = MaterialTheme.typography.bodyMedium,
+          )
+          Spacer(Modifier.height(12.dp))
+          Text(
+            "Atencao: o canal e publico. Quem souber o endereco ve o que estiver " +
+              "la dentro, mesmo sem o link exato.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+          )
+          Spacer(Modifier.height(12.dp))
+          OutlinedTextField(
+            value = usuario,
+            onValueChange = { usuario = it.filter { c -> c.isLetterOrDigit() || c == '_' } },
+            label = { Text("Endereco do canal") },
+            prefix = { Text("t.me/") },
+            singleLine = true,
+          )
+          Spacer(Modifier.height(4.dp))
+          Text(
+            "Minimo 5 caracteres, letras e numeros. Precisa estar livre no Telegram.",
+            style = MaterialTheme.typography.bodySmall,
+          )
+        }
+      },
+      confirmButton = {
+        TextButton(
+          enabled = usuario.length >= 5,
+          onClick = {
+            val a = alvo
+            val u = usuario
+            pedindoCanal = null
+            gerarLink(a, u)
+          },
+        ) { Text("Criar") }
+      },
+      dismissButton = { TextButton(onClick = { pedindoCanal = null }) { Text("Deixa") } },
+    )
+  }
+
+  fazendoLink?.let { nome ->
+    AlertDialog(
+      onDismissRequest = { },
+      title = { Text("Preparando o link") },
+      text = {
+        Column {
+          Text(nome)
+          Spacer(Modifier.height(12.dp))
+          LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+      },
+      confirmButton = {},
+    )
+  }
+
+  linkPronto?.let { (nome, url) ->
+    AlertDialog(
+      onDismissRequest = { linkPronto = null },
+      title = { Text("Link de $nome") },
+      text = {
+        Column {
+          Card { Text(url, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium) }
+          Spacer(Modifier.height(12.dp))
+          Text(
+            "Abre em qualquer navegador, no celular ou no PC, com ou sem Telegram " +
+              "instalado. Para desfazer, use Tirar o link no menu do arquivo.",
+            style = MaterialTheme.typography.bodySmall,
+          )
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = {
+          area.setText(androidx.compose.ui.text.AnnotatedString(url))
+          linkPronto = null
+          escopo.launch { avisos.showSnackbar("link copiado") }
+        }) { Text("Copiar") }
+      },
+      dismissButton = {
+        TextButton(onClick = {
+          val texto = url
+          linkPronto = null
+          ctx.startActivity(
+            Intent.createChooser(
+              Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, texto)
+              },
+              "Enviar link",
+            )
+          )
+        }) { Text("Enviar") }
+      },
     )
   }
 
@@ -738,7 +862,8 @@ private fun Lista() {
             supportingContent = {
               val partes = if (a.partes > 1) " - ${a.partes} partes" else ""
               val falta = if (inteiro) "" else " - incompleto"
-              Text(Tamanho.humano(a.tamanho) + partes + falta)
+              val comLink = if (disco.indice.link(a.id) != null) " - com link" else ""
+              Text(Tamanho.humano(a.tamanho) + partes + falta + comLink)
             },
             leadingContent = {
               Icon(
@@ -762,6 +887,40 @@ private fun Lista() {
                     Icon(Icons.Filled.MoreVert, "Mais")
                   }
                   DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    val jaTemLink = disco.indice.link(a.id)
+                    if (jaTemLink == null) {
+                      DropdownMenuItem(
+                        text = { Text("Criar link para navegador") },
+                        leadingIcon = { Icon(Icons.Filled.Link, null) },
+                        enabled = inteiro && a.partes == 1,
+                        onClick = {
+                          menu = false
+                          if (Vitrine.existe(ctx)) gerarLink(a, "") else pedindoCanal = a
+                        },
+                      )
+                    } else {
+                      DropdownMenuItem(
+                        text = { Text("Copiar o link") },
+                        leadingIcon = { Icon(Icons.Filled.Link, null) },
+                        onClick = { menu = false; linkPronto = a.nome to jaTemLink.second },
+                      )
+                      DropdownMenuItem(
+                        text = { Text("Tirar o link") },
+                        leadingIcon = { Icon(Icons.Filled.LinkOff, null) },
+                        onClick = {
+                          menu = false
+                          escopo.launch {
+                            try {
+                              withContext(Dispatchers.IO) { disco.tirarLink(a.id) }
+                              recarregar()
+                              avisos.showSnackbar("o link de ${a.nome} parou de funcionar")
+                            } catch (e: Throwable) {
+                              avisos.showSnackbar(e.message ?: "nao consegui tirar")
+                            }
+                          }
+                        },
+                      )
+                    }
                     DropdownMenuItem(
                       text = { Text("Mover para outra pasta") },
                       leadingIcon = { Icon(Icons.Filled.DriveFileMove, null) },
