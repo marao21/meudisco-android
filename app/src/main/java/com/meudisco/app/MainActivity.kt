@@ -636,7 +636,7 @@ private fun Lista() {
             items(destinos, key = { it }) { destino ->
               ListItem(
                 headlineContent = {
-                  Text(if (destino.isEmpty()) "Meu Disco (raiz)" else destino)
+                  Text(if (destino.isEmpty()) "CloudBox (raiz)" else destino)
                 },
                 leadingContent = {
                   Icon(
@@ -750,7 +750,7 @@ private fun Lista() {
               aba == Aba.FOTOS -> "Fotos e videos"
               aba == Aba.COMPARTILHADOS -> "Com link"
               aba == Aba.PERFIL -> "Perfil"
-              else -> "Meu Disco"
+              else -> "CloudBox"
             },
             maxLines = 1,
           )
@@ -950,7 +950,7 @@ private fun Lista() {
             }
           } else if (caminho.isNotEmpty()) {
             Text(
-              "Meu Disco / $caminho",
+              "CloudBox / $caminho",
               Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
               style = MaterialTheme.typography.bodySmall,
             )
@@ -971,7 +971,7 @@ private fun Lista() {
           Spacer(Modifier.height(8.dp))
           Text(
             "Toque em Guardar aqui. O que entrar tambem aparece no gerenciador " +
-              "de arquivos do celular, em Meu Disco.",
+              "de arquivos do celular, em CloudBox.",
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodyMedium,
           )

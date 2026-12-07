@@ -56,19 +56,47 @@ object CopiaLeve {
    * Converte [origem] numa copia que cabe no teto da web. [andamento] vem
    * de 0 a 1. Roda na linha principal porque o conversor precisa dela.
    */
+  /**
+   * Faz a copia e confere o tamanho. Se o aparelho ignorar a taxa pedida e
+   * a copia sair maior que o teto, refaz com a taxa corrigida pelo que
+   * realmente saiu. Duas correcoes bastam.
+   */
   suspend fun fazer(
     ctx: Context,
     origem: File,
+    andamento: (Float) -> Unit,
+  ): File {
+    var taxa = taxaPara(origem)
+    var saida = uma(ctx, origem, taxa, andamento)
+    var voltas = 0
+    while (saida.length() > TETO && voltas < 2) {
+      voltas++
+      val fator = TETO.toDouble() / saida.length().toDouble()
+      taxa = (taxa * fator * 0.9).toInt().coerceAtLeast(120_000)
+      saida.delete()
+      andamento(0f)
+      saida = uma(ctx, origem, taxa, andamento)
+    }
+    return saida
+  }
+
+  /** A taxa que faz a copia caber no teto, pelo tempo do video. */
+  private fun taxaPara(origem: File): Int {
+    val segundos = (duracao(origem) / 1000.0).coerceAtLeast(1.0)
+    val cabe = ((TETO * 8) / segundos).toInt() - 64_000
+    return cabe.coerceIn(200_000, 2_500_000)
+  }
+
+  private suspend fun uma(
+    ctx: Context,
+    origem: File,
+    taxa: Int,
     andamento: (Float) -> Unit,
   ): File = withContext(Dispatchers.Main) {
     val saida = File(ctx.cacheDir, "web-${origem.name.substringBeforeLast('.')}.mp4")
     saida.delete()
     saida.parentFile?.mkdirs()
 
-    // Quanto de taxa cabe no teto: o tamanho e a taxa vezes o tempo.
-    val segundos = (duracao(origem) / 1000.0).coerceAtLeast(1.0)
-    val cabe = ((TETO * 8) / segundos).toInt() - 64_000
-    val taxa = cabe.coerceIn(250_000, 2_500_000)
     val altura = if (taxa < 500_000) 360 else 480
 
     suspendCancellableCoroutine { espera ->

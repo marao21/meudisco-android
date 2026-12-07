@@ -185,14 +185,7 @@ class Disco(private val ctx: Context) {
     // fatiado nao e video que toque: esse vai como documento.
     val conteudo: TdApi.InputMessageContent =
       if (a.partes == 1 && a.tipo == Tipo.VIDEO) {
-        TdApi.InputMessageVideo().apply {
-          video = local
-          supportsStreaming = true
-          caption = legenda
-          // O TDLib le esta lista sem conferir se veio vazia: deixar nula
-          // derruba o envio. E por isso que o video ia parar como documento.
-          addedStickerFileIds = IntArray(0)
-        }
+        videoDaqui(arquivo, legenda)
       } else {
         TdApi.InputMessageDocument().apply {
           document = local
@@ -388,7 +381,7 @@ class Disco(private val ctx: Context) {
 
     val chat = Td.pedir(
       TdApi.CreateNewSupergroupChat().apply {
-        title = "Meu Disco"
+        title = "CloudBox"
         isChannel = true
         description = "Arquivos compartilhados por link"
       }
@@ -498,11 +491,7 @@ class Disco(private val ctx: Context) {
           Td.pedir(
             TdApi.SendMessage().apply {
               chatId = vitrine
-              inputMessageContent = TdApi.InputMessageVideo().apply {
-                video = TdApi.InputFileLocal().apply { path = leve.absolutePath }
-                supportsStreaming = true
-                addedStickerFileIds = IntArray(0)
-              }
+              inputMessageContent = videoDaqui(leve)
               options = TdApi.MessageSendOptions().apply { disableNotification = true }
             }
           )
@@ -616,8 +605,10 @@ class Disco(private val ctx: Context) {
     if (a.tipo == Tipo.VIDEO || a.tipo == Tipo.IMAGEM) {
       val local = runCatching { baixar(a.id) }.getOrNull()
       if (local != null) {
-        comoMidia(TdApi.InputFileLocal().apply { path = local.absolutePath })
-          ?.let { conteudo -> tentar(conteudo)?.let { return it } }
+        val conteudo =
+          if (a.tipo == Tipo.VIDEO) videoDaqui(local)
+          else comoMidia(TdApi.InputFileLocal().apply { path = local.absolutePath })
+        conteudo?.let { c -> tentar(c)?.let { return it } }
       }
     }
 
@@ -856,6 +847,85 @@ class Disco(private val ctx: Context) {
   }
 
   private fun pastaCapas(): File = File(ctx.cacheDir, "capas").apply { mkdirs() }
+
+  /** Tempo e tamanho da tela de um video que esta aqui no aparelho. */
+  private data class FichaVideo(val segundos: Int, val largura: Int, val altura: Int)
+
+  private fun lerVideo(arquivo: File): FichaVideo {
+    val leitor = MediaMetadataRetriever()
+    return try {
+      leitor.setDataSource(arquivo.absolutePath)
+      fun n(chave: Int) =
+        leitor.extractMetadata(chave)?.toIntOrNull() ?: 0
+      val giro = n(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+      val l = n(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+      val a = n(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+      val deitado = giro == 90 || giro == 270
+      FichaVideo(
+        segundos = (n(MediaMetadataRetriever.METADATA_KEY_DURATION) + 999) / 1000,
+        largura = if (deitado) a else l,
+        altura = if (deitado) l else a,
+      )
+    } catch (_: Throwable) {
+      FichaVideo(0, 0, 0)
+    } finally {
+      runCatching { leitor.release() }
+    }
+  }
+
+  /** Primeiro quadro em JPEG, para o Telegram ter a capa do video. */
+  private fun quadroDe(arquivo: File): File? {
+    val leitor = MediaMetadataRetriever()
+    val bmp = try {
+      leitor.setDataSource(arquivo.absolutePath)
+      leitor.frameAtTime
+    } catch (_: Throwable) {
+      null
+    } finally {
+      runCatching { leitor.release() }
+    } ?: return null
+
+    val maior = maxOf(bmp.width, bmp.height)
+    val menor =
+      if (maior <= 320) bmp
+      else Bitmap.createScaledBitmap(
+        bmp, bmp.width * 320 / maior, bmp.height * 320 / maior, true
+      )
+    val destino = File(pastaCapas(), "quadro-${arquivo.name}.jpg")
+    return runCatching {
+      destino.parentFile?.mkdirs()
+      FileOutputStream(destino).use { menor.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+      destino
+    }.getOrNull()
+  }
+
+  /**
+   * Monta a mensagem de video com tempo, tamanho de tela e capa.
+   *
+   * Sem esses dados o Telegram fica sem saber o que recebeu, nao monta a
+   * previa do post e a pagina da web responde "Media is too big" mesmo em
+   * arquivo pequeno. Com eles, o arquivo ganha endereco proprio na CDN.
+   */
+  private fun videoDaqui(arquivo: File, legenda: TdApi.FormattedText? = null): TdApi.InputMessageVideo {
+    val ficha = lerVideo(arquivo)
+    val capa = quadroDe(arquivo)
+    return TdApi.InputMessageVideo().apply {
+      video = TdApi.InputFileLocal().apply { path = arquivo.absolutePath }
+      supportsStreaming = true
+      addedStickerFileIds = IntArray(0)
+      duration = ficha.segundos
+      width = ficha.largura
+      height = ficha.altura
+      caption = legenda
+      if (capa != null) {
+        thumbnail = TdApi.InputThumbnail().apply {
+          thumbnail = TdApi.InputFileLocal().apply { path = capa.absolutePath }
+          this.width = ficha.largura
+          this.height = ficha.altura
+        }
+      }
+    }
+  }
 
   suspend fun fileIdDaParte(id: String, parte: Int = 0): Int {
     val p = indice.partes(id).firstOrNull { it.indice == parte }

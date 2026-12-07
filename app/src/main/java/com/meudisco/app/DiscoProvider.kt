@@ -30,7 +30,7 @@ class DiscoProvider : DocumentsProvider() {
     c.newRow().apply {
       add(Root.COLUMN_ROOT_ID, RAIZ)
       add(Root.COLUMN_DOCUMENT_ID, RAIZ)
-      add(Root.COLUMN_TITLE, "Meu Disco")
+      add(Root.COLUMN_TITLE, "CloudBox")
       val usado = disco.indice.lista().sumOf { it.tamanho }
       add(Root.COLUMN_SUMMARY, "Telegram - ${Tamanho.humano(usado)} guardados")
       add(Root.COLUMN_ICON, android.R.drawable.ic_menu_save)
@@ -46,7 +46,7 @@ class DiscoProvider : DocumentsProvider() {
   override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor {
     val c = MatrixCursor(projection ?: COLUNAS_DOC)
     when {
-      documentId == RAIZ -> linhaPasta(c, RAIZ, "Meu Disco")
+      documentId == RAIZ -> linhaPasta(c, RAIZ, "CloudBox")
       documentId.startsWith(PASTA) -> {
         val caminho = documentId.removePrefix(PASTA)
         linhaPasta(c, documentId, caminho.substringAfterLast('/'))

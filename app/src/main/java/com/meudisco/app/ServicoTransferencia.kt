@@ -32,7 +32,7 @@ class ServicoTransferencia : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    startForeground(1, aviso("Meu Disco", "preparando..."))
+    startForeground(1, aviso("CloudBox", "preparando..."))
     if (trabalho?.isActive != true) trabalho = escopo.launch { rodar() }
     return START_NOT_STICKY
   }
