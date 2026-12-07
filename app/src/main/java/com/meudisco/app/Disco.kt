@@ -436,11 +436,13 @@ class Disco(private val ctx: Context) {
     val a = indice.pegar(id) ?: throw IllegalArgumentException("arquivo nao esta no indice")
 
     indice.link(id)?.let { (_, url) ->
-      val ehDireto = PAGINA in url
       val mereceDireto = a.tipo == Tipo.VIDEO || a.tipo == Tipo.IMAGEM
-      // Link antigo, de quando a copia ia como documento: refazer para
-      // virar endereco direto do arquivo.
-      if (ehDireto || !mereceDireto) return url
+      // So vale o link que ja carrega o endereco do arquivo ("&u="). O que
+      // tem so o numero do post abre no Telegram, e era guardado como se
+      // estivesse pronto: por isso o video grande dava sempre o mesmo link,
+      // sem nunca tentar de novo.
+      val serve = !mereceDireto || "&u=" in url
+      if (serve) return url
       tirarLink(id)
     }
 

@@ -13,6 +13,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
@@ -377,7 +378,7 @@ private fun PorQr(porta: Porta) {
 
 // ---------- lista ----------
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun Lista() {
   val escopo = rememberCoroutineScope()
@@ -398,6 +399,8 @@ private fun Lista() {
   var movendo by remember { mutableStateOf<Guardado?>(null) }
   var fazendoLink by remember { mutableStateOf<String?>(null) }
   var passoDoLink by remember { mutableStateOf<String?>(null) }
+  var selecionados by remember { mutableStateOf(emptySet<String>()) }
+  var apagandoVarios by remember { mutableStateOf(false) }
   var linkPronto by remember { mutableStateOf<Pair<String, String>?>(null) }
   var confirmandoSaida by remember { mutableStateOf(false) }
   val area = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -527,6 +530,35 @@ private fun Lista() {
         avisos.showSnackbar(e.message ?: "nao consegui criar o link")
       }
     }
+  }
+
+  if (apagandoVarios) {
+    val quantos = selecionados.size
+    AlertDialog(
+      onDismissRequest = { apagandoVarios = false },
+      title = { Text("Apagar $quantos arquivo(s)?") },
+      text = { Text("Sai do disco e do Telegram. Nao tem volta.") },
+      confirmButton = {
+        TextButton(onClick = {
+          val alvos = selecionados.toList()
+          apagandoVarios = false
+          selecionados = emptySet()
+          escopo.launch {
+            var deu = 0
+            for (idAlvo in alvos) {
+              try {
+                withContext(Dispatchers.IO) { disco.apagar(idAlvo) }
+                deu++
+              } catch (_: Throwable) {
+              }
+            }
+            recarregar()
+            avisos.showSnackbar("$deu de ${alvos.size} apagado(s)")
+          }
+        }) { Text("Apagar") }
+      },
+      dismissButton = { TextButton(onClick = { apagandoVarios = false }) { Text("Deixa") } },
+    )
   }
 
   fazendoLink?.let { nome ->
@@ -674,6 +706,8 @@ private fun Lista() {
     return
   }
 
+  BackHandler(enabled = selecionados.isNotEmpty()) { selecionados = emptySet() }
+
   BackHandler(enabled = aba != Aba.INICIO && caminho.isEmpty()) { aba = Aba.INICIO }
 
   BackHandler(enabled = caminho.isNotEmpty()) {
@@ -741,6 +775,27 @@ private fun Lista() {
   Scaffold(
     snackbarHost = { SnackbarHost(avisos) },
     topBar = {
+      if (selecionados.isNotEmpty()) {
+        val daTela =
+          if (aba == Aba.FOTOS) todos.filter { it.tipo == Tipo.VIDEO || it.tipo == Tipo.IMAGEM }
+          else arquivos
+        TopAppBar(
+          title = { Text("${selecionados.size} selecionado(s)") },
+          navigationIcon = {
+            IconButton(onClick = { selecionados = emptySet() }) {
+              Icon(Icons.Filled.Close, "Sair da selecao")
+            }
+          },
+          actions = {
+            IconButton(onClick = { selecionados = daTela.map { it.id }.toSet() }) {
+              Icon(Icons.Filled.SelectAll, "Selecionar tudo")
+            }
+            IconButton(onClick = { apagandoVarios = true }) {
+              Icon(Icons.Filled.DeleteOutline, "Apagar")
+            }
+          },
+        )
+      } else {
       TopAppBar(
         title = {
           Text(
@@ -774,6 +829,7 @@ private fun Lista() {
           }
         },
       )
+      }
     },
     bottomBar = {
       NavigationBar {
@@ -889,7 +945,16 @@ private fun Lista() {
           abrir = { vendo = it },
         )
 
-        Aba.FOTOS -> TelaFotos(disco, todos) { vendo = it }
+        Aba.FOTOS -> TelaFotos(
+          disco = disco,
+          todos = todos,
+          selecionados = selecionados,
+          abrir = { vendo = it },
+          marcar = { alvo ->
+            selecionados =
+              if (alvo.id in selecionados) selecionados - alvo.id else selecionados + alvo.id
+          },
+        )
 
         Aba.COMPARTILHADOS -> TelaCompartilhados(
           disco = disco,
@@ -1120,7 +1185,23 @@ private fun Lista() {
                 }
               }
             },
-            modifier = Modifier.clickable(enabled = inteiro) { vendo = a },
+            modifier = Modifier.combinedClickable(
+              enabled = inteiro,
+              onClick = {
+                if (selecionados.isEmpty()) vendo = a
+                else selecionados =
+                  if (a.id in selecionados) selecionados - a.id else selecionados + a.id
+              },
+              onLongClick = {
+                selecionados =
+                  if (a.id in selecionados) selecionados - a.id else selecionados + a.id
+              },
+            ),
+            colors = ListItemDefaults.colors(
+              containerColor =
+                if (a.id in selecionados) MaterialTheme.colorScheme.surfaceContainerHigh
+                else MaterialTheme.colorScheme.surface
+            ),
           )
           HorizontalDivider()
         }

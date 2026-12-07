@@ -2,6 +2,7 @@ package com.meudisco.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -283,8 +284,15 @@ private fun Atalho(
 
 // ---------- Fotos ----------
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-internal fun TelaFotos(disco: Disco, todos: List<Guardado>, abrir: (Guardado) -> Unit) {
+internal fun TelaFotos(
+  disco: Disco,
+  todos: List<Guardado>,
+  selecionados: Set<String>,
+  abrir: (Guardado) -> Unit,
+  marcar: (Guardado) -> Unit,
+) {
   var filtro by remember { mutableStateOf(0) }
   val nomes = listOf("Tudo", "Fotos", "Videos")
 
@@ -338,10 +346,26 @@ internal fun TelaFotos(disco: Disco, todos: List<Guardado>, abrir: (Guardado) ->
           )
         }
         items(doDia, key = { it.id }) { a ->
-          Miniatura(
-            disco, a,
-            Modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).clickable { abrir(a) },
-          )
+          val marcado = a.id in selecionados
+          Box(
+            Modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).combinedClickable(
+              onClick = { if (selecionados.isEmpty()) abrir(a) else marcar(a) },
+              onLongClick = { marcar(a) },
+            )
+          ) {
+            Miniatura(disco, a, Modifier.fillMaxSize())
+            if (marcado) {
+              Box(
+                Modifier.fillMaxSize().background(Color(0x8829B6F6)),
+                contentAlignment = Alignment.TopEnd,
+              ) {
+                Icon(
+                  Icons.Filled.CheckCircle, null,
+                  Modifier.padding(4.dp).size(22.dp), tint = Color.White,
+                )
+              }
+            }
+          }
         }
       }
     }
