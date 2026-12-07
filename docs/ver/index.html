@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Meu Disco</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #000; }
+  body { display: flex; align-items: center; justify-content: center;
+         font: 15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+         color: #c9c9c9; }
+  video, img { max-width: 100%; max-height: 100%; display: block; }
+  iframe { border: 0; width: 100%; height: 100%; }
+  #aviso { padding: 24px; text-align: center; }
+  a { color: #7fb3ff; }
+</style>
+</head>
+<body>
+<div id="aviso">abrindo...</div>
+<script>
+// O endereco vem depois do # para nao sair do navegador de quem abre:
+//   #<canal>/<numero>            -> cai no tocador do proprio Telegram
+//   #<canal>/<numero>&u=<arquivo>&t=v|i  -> toca o arquivo direto
+//
+// O arquivo do Telegram vem com uma regra (Content-Security-Policy) que
+// proibe o navegador de toca-lo quando a pessoa abre o endereco dele na
+// barra. Dentro de uma pagina, como esta, ele toca normalmente. E por
+// isso que esta pagina existe.
+(function () {
+  var aviso = document.getElementById('aviso');
+  var cru = location.hash.replace(/^#/, '');
+  if (!cru) { aviso.textContent = 'faltou dizer o que abrir'; return; }
+
+  var post = cru.split('&')[0];
+  var dados = {};
+  cru.split('&').slice(1).forEach(function (p) {
+    var i = p.indexOf('=');
+    if (i > 0) dados[p.slice(0, i)] = decodeURIComponent(p.slice(i + 1));
+  });
+
+  function telegram() {
+    var f = document.createElement('iframe');
+    f.src = 'https://t.me/' + post + '?embed=1';
+    f.allowFullscreen = true;
+    document.body.innerHTML = '';
+    document.body.appendChild(f);
+  }
+
+  if (!dados.u) { telegram(); return; }
+
+  var ehImagem = dados.t === 'i';
+  var m = document.createElement(ehImagem ? 'img' : 'video');
+  m.src = dados.u;
+  if (!ehImagem) { m.controls = true; m.autoplay = true; m.playsInline = true; }
+  // Se o endereco do arquivo tiver vencido, o Telegram ainda serve o post.
+  m.onerror = telegram;
+  m.onload = function () { aviso.remove(); };
+  m.oncanplay = function () { if (aviso.parentNode) aviso.remove(); };
+  document.body.appendChild(m);
+  setTimeout(function () {
+    if (!ehImagem && m.readyState === 0) telegram();
+  }, 8000);
+})();
+</script>
+</body>
+</html>
