@@ -438,7 +438,8 @@ class Disco(private val ctx: Context) {
    * Devolve um endereco que abre em qualquer navegador. Uma copia do arquivo
    * vai para o canal publico; o link aponta para ela.
    */
-  suspend fun criarLink(id: String): String {
+  @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+  suspend fun criarLink(id: String, aviso: (String) -> Unit = {}): String {
     val a = indice.pegar(id) ?: throw IllegalArgumentException("arquivo nao esta no indice")
 
     indice.link(id)?.let { (_, url) ->
@@ -458,29 +459,84 @@ class Disco(private val ctx: Context) {
     val vitrine = garantirVitrine()
     val parte = indice.partes(id).first()
 
-    val nova = publicarNaVitrine(vitrine, a, parte.msgId)
-    val firme = esperarFirmar(nova)
+    var firme = esperarFirmar(publicarNaVitrine(vitrine, a, parte.msgId))
 
-    val doPost = Td.pedir(
-      TdApi.GetMessageLink().apply { chatId = vitrine; messageId = firme }
-    ).link
+    suspend fun enderecoDo(msg: Long): Pair<String, String?> {
+      val post = Td.pedir(
+        TdApi.GetMessageLink().apply { chatId = vitrine; messageId = msg }
+      ).link
+      // O Telegram leva um instante para montar a pagina do post novo.
+      var achado: String? = null
+      repeat(4) { volta ->
+        if (achado == null) {
+          if (volta > 0) kotlinx.coroutines.delay(1500)
+          achado = withContext(Dispatchers.IO) { LinkDireto.de(post) }
+        }
+      }
+      return post to achado
+    }
 
-    // O que o dono quer e o endereco do arquivo em si. Se a pagina do post
-    // nao expuser, o link do post ainda abre no navegador.
-    // O Telegram leva um instante para montar a pagina do post recem-criado.
-    var direto: String? = null
-    repeat(4) { volta ->
-      if (direto == null) {
-        if (volta > 0) kotlinx.coroutines.delay(1500)
-        direto = withContext(Dispatchers.IO) { LinkDireto.de(doPost) }
+    var (doPost, direto) = enderecoDo(firme)
+
+    // Video grande o Telegram se recusa a mostrar na web: a pagina do post
+    // diz "Media is too big" e nao serve o arquivo. Nesse caso fazemos uma
+    // copia menor, que cabe no limite, e o link aponta para ela. O original
+    // continua inteiro no disco; so a copia do canal e que e leve.
+    if (direto == null && a.tipo == Tipo.VIDEO) {
+      val leve = runCatching {
+        aviso("trazendo ${a.nome} para converter")
+        val original = baixar(a.id) { p ->
+          if (p.total > 0) aviso("trazendo ${(p.feito * 100 / p.total)}%")
+        }
+        CopiaLeve.fazer(ctx, original) { quanto ->
+          aviso("preparando para o navegador ${(quanto * 100).toInt()}%")
+        }
+      }.getOrNull()
+
+      if (leve != null && leve.exists() && leve.length() > 0L) {
+        val mandada = runCatching {
+          Td.pedir(
+            TdApi.SendMessage().apply {
+              chatId = vitrine
+              inputMessageContent = TdApi.InputMessageVideo().apply {
+                video = TdApi.InputFileLocal().apply { path = leve.absolutePath }
+                supportsStreaming = true
+                addedStickerFileIds = IntArray(0)
+              }
+              options = TdApi.MessageSendOptions().apply { disableNotification = true }
+            }
+          )
+        }.getOrNull()
+
+        if (mandada != null) {
+          val novoFirme = esperarFirmar(mandada)
+          val (novoPost, novoDireto) = enderecoDo(novoFirme)
+          if (novoDireto != null) {
+            // Deu certo: o post pesado nao serve para nada, sai do canal.
+            runCatching {
+              Td.pedir(
+                TdApi.DeleteMessages().apply {
+                  chatId = vitrine
+                  messageIds = longArrayOf(firme)
+                  revoke = true
+                }
+              )
+            }
+            firme = novoFirme
+            doPost = novoPost
+            direto = novoDireto
+          }
+        }
+        leve.delete()
       }
     }
+
     // O arquivo do Telegram vem com uma regra que impede o navegador de
     // toca-lo quando a pessoa abre o endereco dele direto na barra. Dentro
     // de uma pagina ele toca. Entao o link aponta para uma pagina nossa,
     // que recebe o endereco do arquivo depois do # e mostra o video ou a
     // imagem em tela cheia. Se o endereco do arquivo vencer, a pagina cai
-    // sozinha no tocador do proprio Telegram, que nunca vence.
+    // sozinha no tocador do proprio Telegram.
     val post = doPost.substringAfter("t.me/").substringBefore("?")
     val url =
       if (a.tipo != Tipo.VIDEO && a.tipo != Tipo.IMAGEM) doPost

@@ -397,6 +397,7 @@ private fun Lista() {
   var preparando by remember { mutableStateOf<String?>(null) }
   var movendo by remember { mutableStateOf<Guardado?>(null) }
   var fazendoLink by remember { mutableStateOf<String?>(null) }
+  var passoDoLink by remember { mutableStateOf<String?>(null) }
   var linkPronto by remember { mutableStateOf<Pair<String, String>?>(null) }
   var confirmandoSaida by remember { mutableStateOf(false) }
   val area = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -513,8 +514,11 @@ private fun Lista() {
   fun gerarLink(a: Guardado) {
     escopo.launch {
       fazendoLink = a.nome
+      passoDoLink = null
       try {
-        val url = withContext(Dispatchers.IO) { disco.criarLink(a.id) }
+        val url = withContext(Dispatchers.IO) {
+          disco.criarLink(a.id) { recado -> passoDoLink = recado }
+        }
         fazendoLink = null
         linkPronto = a.nome to url
         recarregar()
@@ -534,6 +538,18 @@ private fun Lista() {
           Text(nome)
           Spacer(Modifier.height(12.dp))
           LinearProgressIndicator(Modifier.fillMaxWidth())
+          passoDoLink?.let {
+            Spacer(Modifier.height(10.dp))
+            Text(it, style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(4.dp))
+            Text(
+              "Video grande: o Telegram so mostra na web ate certo tamanho, " +
+                "entao estou fazendo uma copia leve so para o link. O seu " +
+                "arquivo continua inteiro no disco.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
         }
       },
       confirmButton = {},
