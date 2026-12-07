@@ -21,8 +21,8 @@ android {
     applicationId = "com.meudisco.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 11
-    versionName = "1.1"
+    versionCode = 12
+    versionName = "1.2"
 
     buildConfigField("int", "TG_API_ID", apiId)
     buildConfigField("String", "TG_API_HASH", "\"$apiHash\"")

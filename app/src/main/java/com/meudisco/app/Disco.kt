@@ -360,7 +360,21 @@ class Disco(private val ctx: Context) {
    */
   suspend fun garantirVitrine(): Long {
     val jaTem = Vitrine.chatId(ctx)
-    if (jaTem != 0L && Vitrine.usuario(ctx).isNotEmpty()) return jaTem
+    val usuario = Vitrine.usuario(ctx)
+    if (jaTem != 0L && usuario.isNotEmpty()) {
+      // O TDLib so aceita mandar para um chat que ele carregou nesta sessao.
+      // Guardar o numero nao basta: e por isso que dava "chat not found".
+      runCatching { Td.pedir(TdApi.GetChat().apply { chatId = jaTem }) }
+        .onSuccess { return jaTem }
+
+      // Nao carregou pelo numero: procurar pelo endereco publico, que e
+      // nosso e esta guardado. Serve tambem se o id tiver mudado.
+      runCatching { Td.pedir(TdApi.SearchPublicChat().apply { username = usuario }) }
+        .onSuccess { achado ->
+          Vitrine.guardar(ctx, achado.id, usuario)
+          return achado.id
+        }
+    }
 
     val chat = Td.pedir(
       TdApi.CreateNewSupergroupChat().apply {
@@ -384,6 +398,8 @@ class Disco(private val ctx: Context) {
           }
         )
         Vitrine.guardar(ctx, chat.id, tentativa)
+        // Garante que o canal recem-criado esta carregado antes de usar.
+        runCatching { Td.pedir(TdApi.GetChat().apply { chatId = chat.id }) }
         return chat.id
       } catch (e: ErroTd) {
         ultimoErro = e.message
@@ -480,6 +496,8 @@ class Disco(private val ctx: Context) {
       else -> null
     }
 
+    var ultimaFalha: Throwable? = null
+
     suspend fun tentar(conteudo: TdApi.InputMessageContent): TdApi.Message? = try {
       Td.pedir(
         TdApi.SendMessage().apply {
@@ -488,7 +506,8 @@ class Disco(private val ctx: Context) {
           options = opcoes
         }
       )
-    } catch (_: Throwable) {
+    } catch (e: Throwable) {
+      ultimaFalha = e
       null
     }
 
@@ -515,16 +534,22 @@ class Disco(private val ctx: Context) {
 
     // 3) Nem midia e, ou nada deu certo: vai como documento e o link fica
     //    sendo o da pagina do post.
-    val mandadas = Td.pedir(
-      TdApi.ForwardMessages().apply {
-        chatId = vitrine
-        fromChatId = Td.discoChatId()
-        messageIds = longArrayOf(msgNaOrigem)
-        sendCopy = true
-        removeCaption = true
-        options = opcoes
-      }
-    )
+    val mandadas = try {
+      Td.pedir(
+        TdApi.ForwardMessages().apply {
+          chatId = vitrine
+          fromChatId = Td.discoChatId()
+          messageIds = longArrayOf(msgNaOrigem)
+          sendCopy = true
+          removeCaption = true
+          options = opcoes
+        }
+      )
+    } catch (e: Throwable) {
+      // O recado do encaminhamento costuma esconder o motivo real, que
+      // apareceu nas tentativas de mandar como midia.
+      throw ultimaFalha ?: e
+    }
     return mandadas.messages?.firstOrNull()
       ?: throw IllegalStateException("o Telegram nao copiou o arquivo para o canal")
   }
