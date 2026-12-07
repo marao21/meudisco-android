@@ -386,6 +386,7 @@ private fun Lista() {
   var criandoPasta by remember { mutableStateOf(false) }
   var apagandoPasta by remember { mutableStateOf<Pasta?>(null) }
   var preparando by remember { mutableStateOf<String?>(null) }
+  var movendo by remember { mutableStateOf<Guardado?>(null) }
   var quantoPreparado by remember { mutableStateOf(0f) }
 
   val andando by Fila.andando.collectAsStateWithLifecycle()
@@ -488,6 +489,53 @@ private fun Lista() {
         }
       },
       confirmButton = {},
+    )
+  }
+
+  movendo?.let { alvo ->
+    val destinos = remember(alvo.id) {
+      listOf("") + disco.indice.todasPastas().map { it.caminho }
+    }.filter { it != alvo.caminho }
+
+    AlertDialog(
+      onDismissRequest = { movendo = null },
+      title = { Text("Mover ${alvo.nome}") },
+      text = {
+        if (destinos.isEmpty()) {
+          Text("Nao ha outra pasta para onde mover. Crie uma primeiro.")
+        } else {
+          LazyColumn(Modifier.heightIn(max = 320.dp)) {
+            items(destinos, key = { it }) { destino ->
+              ListItem(
+                headlineContent = {
+                  Text(if (destino.isEmpty()) "Meu Disco (raiz)" else destino)
+                },
+                leadingContent = {
+                  Icon(
+                    if (destino.isEmpty()) Icons.Filled.Home else Icons.Filled.Folder,
+                    null,
+                  )
+                },
+                modifier = Modifier.clickable {
+                  movendo = null
+                  escopo.launch {
+                    try {
+                      withContext(Dispatchers.IO) { disco.mover(alvo.id, destino) }
+                      recarregar()
+                      val onde = if (destino.isEmpty()) "a raiz" else destino
+                      avisos.showSnackbar("${alvo.nome} foi para $onde")
+                    } catch (e: Throwable) {
+                      avisos.showSnackbar(e.message ?: "nao consegui mover")
+                    }
+                  }
+                },
+              )
+              HorizontalDivider()
+            }
+          }
+        }
+      },
+      confirmButton = { TextButton(onClick = { movendo = null }) { Text("Deixa") } },
     )
   }
 
@@ -704,21 +752,39 @@ private fun Lista() {
               )
             },
             trailingContent = {
+              var menu by remember { mutableStateOf(false) }
               Row {
-              IconButton(enabled = inteiro, onClick = { mandarPara(a) }) {
-                Icon(Icons.Filled.Share, "Compartilhar")
-              }
-              IconButton(onClick = {
-                escopo.launch {
-                  try {
-                    withContext(Dispatchers.IO) { disco.apagar(a.id) }
-                    recarregar()
-                    avisos.showSnackbar("${a.nome} saiu do disco")
-                  } catch (e: Throwable) {
-                    avisos.showSnackbar(e.message ?: "nao apagou")
+                IconButton(enabled = inteiro, onClick = { mandarPara(a) }) {
+                  Icon(Icons.Filled.Share, "Compartilhar")
+                }
+                Box {
+                  IconButton(onClick = { menu = true }) {
+                    Icon(Icons.Filled.MoreVert, "Mais")
+                  }
+                  DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                      text = { Text("Mover para outra pasta") },
+                      leadingIcon = { Icon(Icons.Filled.DriveFileMove, null) },
+                      onClick = { menu = false; movendo = a },
+                    )
+                    DropdownMenuItem(
+                      text = { Text("Apagar") },
+                      leadingIcon = { Icon(Icons.Filled.DeleteOutline, null) },
+                      onClick = {
+                        menu = false
+                        escopo.launch {
+                          try {
+                            withContext(Dispatchers.IO) { disco.apagar(a.id) }
+                            recarregar()
+                            avisos.showSnackbar("${a.nome} saiu do disco")
+                          } catch (e: Throwable) {
+                            avisos.showSnackbar(e.message ?: "nao apagou")
+                          }
+                        }
+                      },
+                    )
                   }
                 }
-              }) { Icon(Icons.Filled.DeleteOutline, "Apagar") }
               }
             },
             modifier = Modifier.clickable(enabled = inteiro) { vendo = a },

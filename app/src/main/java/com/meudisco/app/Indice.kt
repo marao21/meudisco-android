@@ -200,6 +200,15 @@ class Indice(ctx: Context) : SQLiteOpenHelper(ctx, "meudisco.db", null, 2) {
     return todas.filter { it.pai == pai && it.caminho.isNotEmpty() }
   }
 
+  /** Todas as pastas do disco, em ordem, para a tela de escolher destino. */
+  fun todasPastas(): List<Pasta> {
+    val fora = mutableListOf<Pasta>()
+    readableDatabase.rawQuery("SELECT caminho,criado FROM pasta ORDER BY caminho", null).use { c ->
+      while (c.moveToNext()) fora += Pasta(c.getString(0), c.getLong(1))
+    }
+    return fora
+  }
+
   fun pastaExiste(caminho: String): Boolean =
     readableDatabase.rawQuery(
       "SELECT 1 FROM pasta WHERE caminho=?", arrayOf(caminho)

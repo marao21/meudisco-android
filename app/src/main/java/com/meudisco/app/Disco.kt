@@ -297,6 +297,30 @@ class Disco(private val ctx: Context) {
     indice.apagar(id)
   }
 
+  /**
+   * Muda o arquivo de pasta. Reescreve a legenda de cada parte no Telegram,
+   * senao o proximo "Reler o disco" traria ele de volta para a pasta antiga.
+   */
+  suspend fun mover(id: String, destino: String) {
+    val a = indice.pegar(id) ?: throw IllegalArgumentException("arquivo nao esta no indice")
+    if (a.caminho == destino) return
+    val chat = Td.discoChatId()
+    val novo = a.copy(caminho = destino)
+    for (p in indice.partes(id)) {
+      Td.pedir(
+        TdApi.EditMessageCaption().apply {
+          chatId = chat
+          messageId = p.msgId
+          caption = TdApi.FormattedText().apply {
+            text = ficha(novo, p.indice)
+            entities = emptyArray()
+          }
+        }
+      )
+    }
+    indice.mover(id, destino)
+  }
+
   /** Apaga a pasta e tudo que esta dentro dela, inclusive no Telegram. */
   suspend fun apagarPasta(caminho: String) {
     for (a in indice.arquivosAbaixo(caminho)) apagar(a.id)

@@ -29,6 +29,9 @@ aqui o disco entra como **fonte de documentos do sistema** (`DocumentsProvider`)
 - **Pastas**: criar, entrar, guardar arquivo dentro, apagar com o que tem
   dentro. O caminho viaja na legenda da mensagem, entao as pastas voltam junto
   com os arquivos em outro aparelho.
+- **Mover de pasta**: no menu de tres pontinhos do arquivo. A legenda da
+  mensagem no Telegram e reescrita junto, entao a mudanca sobrevive ao
+  "Reler o disco" e vale em qualquer aparelho.
 - **Compartilhar**: botao em cada arquivo e no visor. Traz do Telegram se
   precisar e abre o Compartilhar do Android — WhatsApp, Telegram, e-mail,
   Bluetooth, mandar para o computador, o que estiver no aparelho.
@@ -47,7 +50,6 @@ aqui o disco entra como **fonte de documentos do sistema** (`DocumentsProvider`)
   por ali pediria `openProxyFileDescriptor`.
 - Escrever pelo gerenciador de arquivos: por ali so da para ler e apagar.
   Enviar e dentro do app.
-- Mover arquivo de pasta pela tela (o indice ja sabe fazer).
 - Progresso de download e por parte, nao byte a byte.
 
 ## O apiId do Telegram
