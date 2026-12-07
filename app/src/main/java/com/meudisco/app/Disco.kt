@@ -76,6 +76,16 @@ class Disco(private val ctx: Context) {
     }
   }
 
+  /** O arquivo e a legenda de uma mensagem nossa, seja ela documento ou video. */
+  private fun conteudoDe(m: TdApi.Message): Pair<TdApi.File, String?>? =
+    when (val c = m.content) {
+      is TdApi.MessageDocument -> c.document.document to c.caption?.text
+      is TdApi.MessageVideo -> c.video.video to c.caption?.text
+      is TdApi.MessagePhoto ->
+        c.photo.sizes.maxByOrNull { it.photo.size }?.photo?.let { it to c.caption?.text }
+      else -> null
+    }
+
   // ---- enviar ----
 
   data class Passo(val feito: Long, val total: Long, val parte: Int, val partes: Int)
@@ -105,7 +115,7 @@ class Disco(private val ctx: Context) {
     var subiu = 0L
     ctx.contentResolver.openInputStream(uri)?.use { entrada ->
       for (p in 0 until partes) {
-        val pedaco = recortar(entrada, nome, p, PEDACO)
+        val pedaco = recortar(entrada, nome, p, partes, PEDACO)
         try {
           val msg = subirUm(chat, pedaco, a, p) { bytesDoPedaco ->
             andamento(Passo(subiu + bytesDoPedaco, tamanho, p + 1, partes))
@@ -123,8 +133,18 @@ class Disco(private val ctx: Context) {
   }
 
   /** Copia PEDACO bytes do stream para um arquivo de cache. */
-  private fun recortar(entrada: InputStream, nome: String, parte: Int, quanto: Long): File {
-    val fora = File(cacheEnvio(), "$parte-${seguro(nome)}")
+  private fun recortar(
+    entrada: InputStream,
+    nome: String,
+    parte: Int,
+    partes: Int,
+    quanto: Long,
+  ): File {
+    // O nome do arquivo no cache e o nome que o Telegram vai mostrar: para
+    // arquivo inteiro, o nome de verdade, sem enfeite.
+    val comoChamar =
+      if (partes == 1) seguro(nome) else "${seguro(nome)}.parte${parte + 1}de$partes"
+    val fora = File(cacheEnvio(), comoChamar)
     fora.parentFile?.mkdirs()
     FileOutputStream(fora).use { saida ->
       val buf = ByteArray(1 shl 16)
@@ -147,14 +167,30 @@ class Disco(private val ctx: Context) {
     parte: Int,
     andamento: (Long) -> Unit,
   ): TdApi.Message {
-    val conteudo = TdApi.InputMessageDocument().apply {
-      document = TdApi.InputFileLocal().apply { path = arquivo.absolutePath }
-      disableContentTypeDetection = true
-      caption = TdApi.FormattedText().apply {
-        text = ficha(a, parte)
-        entities = emptyArray()
-      }
+    val legenda = TdApi.FormattedText().apply {
+      text = ficha(a, parte)
+      entities = emptyArray()
     }
+    val local = TdApi.InputFileLocal().apply { path = arquivo.absolutePath }
+
+    // Video que coube numa mensagem vai como video: assim ele toca no
+    // Telegram, ganha endereco proprio na CDN quando virar link, e continua
+    // sendo o mesmo arquivo (nao ha recodificacao). Pedaco de arquivo
+    // fatiado nao e video que toque: esse vai como documento.
+    val conteudo: TdApi.InputMessageContent =
+      if (a.partes == 1 && a.tipo == Tipo.VIDEO) {
+        TdApi.InputMessageVideo().apply {
+          video = local
+          supportsStreaming = true
+          caption = legenda
+        }
+      } else {
+        TdApi.InputMessageDocument().apply {
+          document = local
+          disableContentTypeDetection = true
+          caption = legenda
+        }
+      }
     val pedido = TdApi.SendMessage().apply {
       chatId = chat
       inputMessageContent = conteudo
@@ -162,7 +198,7 @@ class Disco(private val ctx: Context) {
     }
 
     val provisoria = Td.pedir(pedido)
-    val fileId = (provisoria.content as? TdApi.MessageDocument)?.document?.document?.id
+    val fileId = conteudoDe(provisoria)?.first?.id
 
     // O envio e assincrono: a mensagem so ganha id definitivo no fim.
     val pronta = withTimeoutOrNull(ESPERA_ENVIO_MS) {
@@ -223,10 +259,10 @@ class Disco(private val ctx: Context) {
     FileOutputStream(destino).use { saida ->
       for (p in partes) {
         val msg = Td.pedir(TdApi.GetMessage().apply { chatId = chat; messageId = p.msgId })
-        val doc = (msg.content as? TdApi.MessageDocument)?.document
+        val arq = conteudoDe(msg)?.first
           ?: throw IllegalStateException("a parte ${p.indice} de ${a.nome} nao e mais um arquivo")
 
-        val baixado = baixarDeVez(doc.document.id) { bytes ->
+        val baixado = baixarDeVez(arq.id) { bytes ->
           andamento(Passo(feito + bytes, a.tamanho, p.indice + 1, a.partes))
         }
         File(baixado).inputStream().use { it.copyTo(saida) }
@@ -274,14 +310,15 @@ class Disco(private val ctx: Context) {
           fromMessageId = de
           offset = 0
           limit = 100
-          filter = TdApi.SearchMessagesFilterDocument()
+          // Sem filtro: as nossas mensagens podem ser documento ou video.
+          filter = null
         }
       )
       if (lote.messages.isEmpty()) break
 
       for (m in lote.messages) {
-        val doc = (m.content as? TdApi.MessageDocument) ?: continue
-        val (a, parte) = lerFicha(doc.caption?.text) ?: continue
+        val (arq, legenda) = conteudoDe(m) ?: continue
+        val (a, parte) = lerFicha(legenda) ?: continue
         val antes = fichas[a.id]
         if (antes == null) {
           val comData = a.copy(criado = m.date * 1000L)
@@ -289,7 +326,7 @@ class Disco(private val ctx: Context) {
           fichas[a.id] = comData
           indice.guardar(comData)
         }
-        indice.guardarParte(Parte(a.id, parte, m.id, doc.document.document.size))
+        indice.guardarParte(Parte(a.id, parte, m.id, arq.size))
         achados++
       }
 
@@ -377,7 +414,15 @@ class Disco(private val ctx: Context) {
    */
   suspend fun criarLink(id: String): String {
     val a = indice.pegar(id) ?: throw IllegalArgumentException("arquivo nao esta no indice")
-    indice.link(id)?.let { return it.second }
+
+    indice.link(id)?.let { (_, url) ->
+      val ehDireto = "telesco.pe" in url
+      val mereceDireto = a.tipo == Tipo.VIDEO || a.tipo == Tipo.IMAGEM
+      // Link antigo, de quando a copia ia como documento: refazer para
+      // virar endereco direto do arquivo.
+      if (ehDireto || !mereceDireto) return url
+      tirarLink(id)
+    }
 
     if (a.partes > 1) throw IllegalStateException(
       "${a.nome} foi fatiado em ${a.partes} partes; link so para arquivo que coube " +
@@ -424,37 +469,52 @@ class Disco(private val ctx: Context) {
     a: Guardado,
     msgNaOrigem: Long,
   ): TdApi.Message {
-    val remoto = runCatching {
-      val fileId = fileIdDaParte(a.id, 0)
-      Td.pedir(TdApi.GetFile().apply { this.fileId = fileId }).remote?.id
-    }.getOrNull()
+    val opcoes = TdApi.MessageSendOptions().apply { disableNotification = true }
 
-    val comoMidia: TdApi.InputMessageContent? = when {
-      remoto.isNullOrEmpty() -> null
-      a.tipo == Tipo.VIDEO -> TdApi.InputMessageVideo().apply {
-        video = TdApi.InputFileRemote(remoto)
+    fun comoMidia(arquivo: TdApi.InputFile): TdApi.InputMessageContent? = when (a.tipo) {
+      Tipo.VIDEO -> TdApi.InputMessageVideo().apply {
+        video = arquivo
         supportsStreaming = true
       }
-      a.tipo == Tipo.IMAGEM -> TdApi.InputMessagePhoto().apply {
-        photo = TdApi.InputFileRemote(remoto)
-      }
+      Tipo.IMAGEM -> TdApi.InputMessagePhoto().apply { photo = arquivo }
       else -> null
     }
 
-    if (comoMidia != null) {
-      try {
-        return Td.pedir(
-          TdApi.SendMessage().apply {
-            chatId = vitrine
-            inputMessageContent = comoMidia
-            options = TdApi.MessageSendOptions().apply { disableNotification = true }
-          }
-        )
-      } catch (_: Throwable) {
-        // O Telegram recusou tratar como midia: segue como documento.
+    suspend fun tentar(conteudo: TdApi.InputMessageContent): TdApi.Message? = try {
+      Td.pedir(
+        TdApi.SendMessage().apply {
+          chatId = vitrine
+          inputMessageContent = conteudo
+          options = opcoes
+        }
+      )
+    } catch (_: Throwable) {
+      null
+    }
+
+    // 1) De graca: apontar para o arquivo que ja esta no Telegram.
+    val remoto = runCatching {
+      Td.pedir(TdApi.GetFile().apply { fileId = fileIdDaParte(a.id, 0) }).remote?.id
+    }.getOrNull()
+    if (!remoto.isNullOrEmpty()) {
+      comoMidia(TdApi.InputFileRemote(remoto))?.let { conteudo ->
+        tentar(conteudo)?.let { return it }
       }
     }
 
+    // 2) O Telegram recusou mudar o tipo pelo id: mandar o arquivo mesmo,
+    //    a partir da copia no aparelho. E o caso do que ja estava guardado
+    //    como documento antes desta versao.
+    if (a.tipo == Tipo.VIDEO || a.tipo == Tipo.IMAGEM) {
+      val local = runCatching { baixar(a.id) }.getOrNull()
+      if (local != null) {
+        comoMidia(TdApi.InputFileLocal().apply { path = local.absolutePath })
+          ?.let { conteudo -> tentar(conteudo)?.let { return it } }
+      }
+    }
+
+    // 3) Nem midia e, ou nada deu certo: vai como documento e o link fica
+    //    sendo o da pagina do post.
     val mandadas = Td.pedir(
       TdApi.ForwardMessages().apply {
         chatId = vitrine
@@ -462,7 +522,7 @@ class Disco(private val ctx: Context) {
         messageIds = longArrayOf(msgNaOrigem)
         sendCopy = true
         removeCaption = true
-        options = TdApi.MessageSendOptions().apply { disableNotification = true }
+        options = opcoes
       }
     )
     return mandadas.messages?.firstOrNull()
@@ -547,7 +607,7 @@ class Disco(private val ctx: Context) {
       ?: throw IllegalStateException("parte $parte nao esta no indice")
     val chat = Td.discoChatId()
     val msg = Td.pedir(TdApi.GetMessage().apply { chatId = chat; messageId = p.msgId })
-    return (msg.content as? TdApi.MessageDocument)?.document?.document?.id
+    return conteudoDe(msg)?.first?.id
       ?: throw IllegalStateException("a parte $parte nao e mais um arquivo")
   }
 
