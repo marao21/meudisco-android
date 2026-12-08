@@ -58,13 +58,56 @@ function trocarAba (qual) {
 document.querySelectorAll('.aba').forEach((b) =>
   b.addEventListener('click', () => trocarAba(b.dataset.aba)))
 
+// ---------- o numero se arruma sozinho ----------
+
+// Guarda so os algarismos; o desenho (+55, parenteses, travessao) e feito
+// na hora de mostrar. Quem for de fora do Brasil escreve o proprio codigo
+// e o campo deixa, so nao enfeita.
+function soDigitos (t) { return String(t).replace(/\D/g, '') }
+
+function desenharTelefone (t) {
+  const d = soDigitos(t)
+  if (!d) return '+55 '
+  if (!d.startsWith('55')) return '+' + d
+  const r = d.slice(2)
+  if (!r.length) return '+55 '
+  if (r.length <= 2) return '+55 (' + r
+  const ddd = r.slice(0, 2)
+  const resto = r.slice(2)
+  if (resto.length <= 4) return `+55 (${ddd}) ${resto}`
+  const corte = resto.length > 8 ? 5 : 4
+  return `+55 (${ddd}) ${resto.slice(0, corte)}-${resto.slice(corte, corte + 4)}`
+}
+
+const campoTel = $('#campo-telefone')
+campoTel.value = '+55 '
+campoTel.addEventListener('input', () => {
+  campoTel.value = desenharTelefone(campoTel.value)
+})
+campoTel.addEventListener('focus', () => {
+  if (!campoTel.value.trim()) campoTel.value = '+55 '
+  // Deixa o cursor no fim, para nao escrever antes do codigo do pais.
+  const fim = campoTel.value.length
+  setTimeout(() => campoTel.setSelectionRange(fim, fim), 0)
+})
+campoTel.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $('#btn-telefone').click()
+})
+$('#campo-codigo').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $('#btn-codigo').click()
+})
+$('#campo-senha').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $('#btn-senha').click()
+})
+
 const tentar = async (f) => {
   try { $('#recado-entrada').textContent = ''; await f() } catch (e) {
     $('#recado-entrada').textContent = e.message
   }
 }
 $('#btn-telefone').onclick = () =>
-  tentar(() => chamar(cb.telefone, $('#campo-telefone').value.trim()))
+  // Para o Telegram vai so o que ele entende: mais e algarismos.
+  tentar(() => chamar(cb.telefone, '+' + soDigitos($('#campo-telefone').value)))
 $('#btn-codigo').onclick = () =>
   tentar(() => chamar(cb.codigo, $('#campo-codigo').value.trim()))
 $('#btn-senha').onclick = () =>
@@ -85,7 +128,12 @@ document.querySelectorAll('.item').forEach((b) => {
 $('#busca').addEventListener('input', (e) => { busca = e.target.value.trim(); desenhar() })
 $('#btn-reler').onclick = async () => {
   $('#btn-reler').textContent = 'Relendo...'
-  try { await chamar(cb.sincronizar) } catch (_) {}
+  try {
+    const quantos = await chamar(cb.sincronizar)
+    if (!quantos) alert('Nao achei nenhum arquivo do CloudBox nas suas Mensagens Salvas.')
+  } catch (e) {
+    alert('Nao consegui ler o disco: ' + e.message)
+  }
   $('#btn-reler').textContent = 'Reler o disco'
   recarregar()
 }

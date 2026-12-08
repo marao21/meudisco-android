@@ -1,7 +1,7 @@
 {
   "name": "cloudbox",
   "productName": "CloudBox",
-  "version": "1.0.1",
+  "version": "1.0.3",
   "description": "Seu disco sem fim, na sua conta do Telegram",
   "main": "principal.js",
   "scripts": {

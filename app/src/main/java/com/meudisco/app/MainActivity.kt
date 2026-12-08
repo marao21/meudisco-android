@@ -219,7 +219,7 @@ private enum class Porta2Aba { QR, TELEFONE }
 @Composable
 private fun Entrada(porta: Porta) {
   var aba by remember { mutableStateOf(Porta2Aba.TELEFONE) }
-  var telefone by remember { mutableStateOf("+55") }
+  var telefone by remember { mutableStateOf("+55 ") }
   var codigo by remember { mutableStateOf("") }
   var senha by remember { mutableStateOf("") }
 
@@ -309,6 +309,25 @@ private fun Entrada(porta: Porta) {
   }
 }
 
+/**
+ * Deixa o numero com a cara de numero enquanto a pessoa digita. Guarda so
+ * os algarismos; o +55, os parenteses e o travessao sao desenho. Quem for
+ * de fora do Brasil escreve o proprio codigo e o campo nao enfeita.
+ */
+internal fun desenharTelefone(cru: String): String {
+  val d = cru.filter { it.isDigit() }
+  if (d.isEmpty()) return "+55 "
+  if (!d.startsWith("55")) return "+$d"
+  val r = d.drop(2)
+  if (r.isEmpty()) return "+55 "
+  if (r.length <= 2) return "+55 ($r"
+  val ddd = r.take(2)
+  val resto = r.drop(2)
+  if (resto.length <= 4) return "+55 ($ddd) $resto"
+  val corte = if (resto.length > 8) 5 else 4
+  return "+55 ($ddd) ${resto.take(corte)}-${resto.drop(corte).take(4)}"
+}
+
 @Composable
 private fun PorTelefone(telefone: String, mudou: (String) -> Unit) {
   Card(Modifier.fillMaxWidth()) {
@@ -317,9 +336,9 @@ private fun PorTelefone(telefone: String, mudou: (String) -> Unit) {
       Spacer(Modifier.height(12.dp))
       OutlinedTextField(
         value = telefone,
-        onValueChange = mudou,
+        onValueChange = { mudou(desenharTelefone(it)) },
         label = { Text("Numero do Telegram, com DDI e DDD") },
-        placeholder = { Text("+55 00 00000-0000") },
+        placeholder = { Text("+55 (00) 00000-0000") },
         singleLine = true,
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
           keyboardType = KeyboardType.Phone

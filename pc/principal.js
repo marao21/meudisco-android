@@ -99,9 +99,22 @@ async function aoAtualizar (u) {
     } else if (e === 'authorizationStateReady') {
       const eu = await cliente.invoke({ _: 'getMe' })
       meuId = eu.id
-      chatDisco = eu.id
-      mudarPorta({ nome: 'dentro', nome_usuario: [eu.first_name, eu.last_name].filter(Boolean).join(' ') })
-      sincronizar().catch(() => {})
+      // As Mensagens Salvas sao a conversa consigo mesmo. Guardar o numero
+      // nao basta: a biblioteca so procura em conversa que ela carregou,
+      // e e isso que createPrivateChat faz.
+      try {
+        const chat = await cliente.invoke({ _: 'createPrivateChat', user_id: eu.id, force: true })
+        chatDisco = chat.id
+      } catch (_) {
+        chatDisco = eu.id
+      }
+      mudarPorta({
+        nome: 'dentro',
+        nome_usuario: [eu.first_name, eu.last_name].filter(Boolean).join(' '),
+      })
+      sincronizar().catch((e) => {
+        avisar('tarefa', { nome: (e && e.message) || String(e), estado: 'nao consegui ler o disco' })
+      })
     } else if (e === 'authorizationStateClosed') {
       mudarPorta({ nome: 'iniciando' })
     }
@@ -192,6 +205,7 @@ async function sincronizar () {
     }
   }
   indice = [...achados.values()].sort((a, b) => b.criado - a.criado)
+  console.log('disco lido:', indice.length, 'arquivo(s) em', chatDisco)
   for (const a of indice) a.partesMsg.sort((x, y) => x.i - y.i)
   pastas = pastasNovas
   guardarEmDisco()
