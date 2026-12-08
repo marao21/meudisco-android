@@ -15,3 +15,6 @@ local.properties
 pc/node_modules/
 pc/dist/
 pc/credenciais.json
+
+# o build do Electron e so do Android; o icone do PC entra
+!pc/build/
