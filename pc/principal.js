@@ -61,7 +61,11 @@ function lerDoDisco () {
 // ---- Telegram ----
 
 function abrirCliente () {
-  tdl.configure({ tdjson: getTdjson() })
+  // Dentro de um pacote asar o tdjson nao e um arquivo de verdade e nao
+  // carrega. O pacote vai sem asar, mas a troca abaixo salva o caso de
+  // alguem empacotar de novo com ele.
+  const caminhoTd = getTdjson().replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep)
+  tdl.configure({ tdjson: caminhoTd })
   cliente = tdl.createClient({
     apiId: CHAVE.apiId,
     apiHash: CHAVE.apiHash,
@@ -331,7 +335,11 @@ app.whenReady().then(() => {
   if (!CHAVE.apiId || !CHAVE.apiHash) {
     mudarPorta({ nome: 'travou', recado: 'falta a credencial do Telegram nesta copia' })
   } else {
-    abrirCliente()
+    try {
+      abrirCliente()
+    } catch (e) {
+      mudarPorta({ nome: 'travou', recado: 'nao consegui abrir o Telegram: ' + ((e && e.message) || e) })
+    }
   }
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) criarJanela()
@@ -343,7 +351,13 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(
 // ---- conversa com a tela ----
 
 const pedir = (nome, f) => ipcMain.handle(nome, async (_e, ...args) => {
-  try { return { ok: true, valor: await f(...args) } } catch (e) {
+  try {
+    if (!cliente && nome !== 'estado') {
+      throw new Error('o Telegram ainda nao abriu nesta copia' +
+        (porta.recado ? ' (' + porta.recado + ')' : ''))
+    }
+    return { ok: true, valor: await f(...args) }
+  } catch (e) {
     return { ok: false, erro: (e && e.message) || String(e) }
   }
 })

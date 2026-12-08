@@ -1,7 +1,7 @@
 {
   "name": "cloudbox",
   "productName": "CloudBox",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Seu disco sem fim, na sua conta do Telegram",
   "main": "principal.js",
   "scripts": {
@@ -35,11 +35,6 @@
       "tela/**/*",
       "node_modules/**/*"
     ],
-    "asarUnpack": [
-      "node_modules/tdl/**",
-      "node_modules/@prebuilt-tdlib/**",
-      "node_modules/prebuilt-tdlib/**"
-    ],
     "win": {
       "target": [
         {
@@ -54,6 +49,7 @@
     "portable": {
       "artifactName": "CloudBox-${version}-portatil.exe"
     },
-    "compression": "maximum"
+    "compression": "maximum",
+    "asar": false
   }
 }
