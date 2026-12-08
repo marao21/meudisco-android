@@ -140,14 +140,20 @@ async function criar ({ cliente, a, chatDisco, conteudoDe, esperarEnvio, trazer,
         ? { _: 'inputMessagePhoto', photo: entrada, added_sticker_file_ids: [] }
         : null
 
+  // Mensagem recem-mandada ainda nao tem endereco: o Telegram responde
+  // "Message is not sent yet" se a gente pedir cedo demais. Entao sempre
+  // esperamos ela firmar antes de usar.
+  const firmar = async (m) => (m && m.sending_state) ? await esperarEnvio(m) : m
+
+  let ultimaFalha = null
   const mandar = async (conteudo) => {
     try {
       const p = await cliente.invoke({
         _: 'sendMessage', chat_id: v.chat, input_message_content: conteudo,
         options: { _: 'messageSendOptions', disable_notification: true },
       })
-      return await esperarEnvio(p)
-    } catch (_) { return null }
+      return await firmar(p)
+    } catch (e) { ultimaFalha = e; return null }
   }
 
   if (remoto) {
@@ -160,13 +166,19 @@ async function criar ({ cliente, a, chatDisco, conteudoDe, esperarEnvio, trazer,
     const c = comoMidia({ _: 'inputFileLocal', path: local })
     if (c) publicada = await mandar(c)
   }
+  if (!publicada && (tipo === 'video' || tipo === 'imagem')) {
+    // Video e imagem tem que sair como midia: so assim o arquivo ganha
+    // endereco proprio e abre fora do Telegram. Virar documento aqui daria
+    // um link que leva de volta para o Telegram, que nao serve.
+    throw ultimaFalha || new Error('o Telegram nao aceitou ' + a.nome + ' como midia')
+  }
   if (!publicada) {
     const copia = await cliente.invoke({
       _: 'forwardMessages', chat_id: v.chat, from_chat_id: chatDisco,
       message_ids: [a.partesMsg[0].msg], send_copy: true, remove_caption: true,
       options: { _: 'messageSendOptions', disable_notification: true },
     })
-    publicada = (copia.messages || [])[0]
+    publicada = await firmar((copia.messages || [])[0])
   }
   if (!publicada) throw new Error('o Telegram nao copiou o arquivo para o canal')
 
